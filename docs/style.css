@@ -76,3 +76,10 @@ footer{padding-top:13px;display:flex;justify-content:space-between;gap:12px;alig
 @media(orientation:landscape) and (max-height:500px){
  .cabinet[data-mode=simulation] .desk{height:clamp(280px,81dvh,400px)}
 }
+
+/* A free-falling strand rests along the lower edge; keep the instructions
+   away from that landing zone only in Simulation. */
+.cabinet[data-mode=simulation] .desk-note{top:24px;bottom:auto;max-width:55%}
+@media(max-width:620px){
+ .cabinet[data-mode=simulation] .desk-note{top:56px;left:13px;right:13px;max-width:none;text-align:left}
+}

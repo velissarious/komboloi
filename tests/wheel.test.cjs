@@ -320,7 +320,8 @@ const classicPoint=evaluate("at("+classicGrip+")");
 const classicPixel=point(classicPoint.x,classicPoint.y);
 eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:classicPixel.x,clientY:classicPixel.y,preventDefault(){}});
 assert.equal(evaluate("finger.split"),9,"Classic has the same material-coordinate stop");
-assert.equal(evaluate("heldRope"),null,"Classic never activates articulated physics");
+assert.equal(evaluate("simRope"),null,"Classic never activates articulated physics");
+assert.ok(evaluate("visibleFinger()===finger"),"A desktop mouse grip draws the virtual finger");
 assert.equal(evaluate("path.length"),evaluate("referencePath.length"));
 for(let i=0;i<60;i++){
  if(i%12===0)scroll(220,0,{buttons:4});
@@ -332,7 +333,8 @@ pointer("pointerdown",380,93,"touch",1);
 const oldStop=evaluate("at((beads[7].s+beads[8].s)/2)");
 const stopPixel=point(oldStop.x,oldStop.y);
 eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:2,clientX:stopPixel.x,clientY:stopPixel.y,preventDefault(){}});
-assert.ok(captured.has(1)&&captured.has(2)&&evaluate("finger!==null&&heldRope===null&&rotating"));
+assert.ok(captured.has(1)&&captured.has(2)&&evaluate("finger!==null&&simRope===null&&rotating"));
+assert.equal(evaluate("visibleFinger()"),null,"Real touch never draws a fake finger");
 const beforeStop=evaluate("finger.s");
 const newStop=evaluate("at(finger.s+14)");
 pointer("pointermove",newStop.x,newStop.y,"touch",2);
@@ -341,6 +343,22 @@ assertFingerBarrier();
 eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
 assert.ok(captured.has(1)&&!captured.has(2)&&evaluate("finger===null&&rotating"),"Releasing the Classic stop leaves the first touch active");
 pointer("pointerup",380,93,"touch",1);
+// A second touch within 24 screen pixels of the strand still creates a
+// stop. If the original manipulator lifts, a new non-primary touch works.
+viewport={width:312,height:462,left:0,top:0};evaluate("resize();reset()");
+pointer("pointerdown",380,93,"touch",1);
+const nearStop=evaluate("at((beads[7].s+beads[8].s)/2)");
+const nearPixel=point(nearStop.x,nearStop.y);
+eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:2,clientX:nearPixel.x-24,clientY:nearPixel.y,preventDefault(){}});
+assert.ok(evaluate("finger?.pointerId===2&&visibleFinger()===null"),"Classic allows an imprecise second touch without a rendered finger");
+eventHandlers.pointerup.fn({pointerId:1,type:"pointerup"});
+assert.ok(captured.has(2)&&!captured.has(1));
+const knotPixel=point(380,93);
+eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:3,clientX:knotPixel.x,clientY:knotPixel.y,preventDefault(){}});
+assert.ok(captured.has(3)&&evaluate("activePointer===3&&rotating"),"A fresh finger can replace the first touch while the stop stays held");
+eventHandlers.pointerup.fn({pointerId:3,type:"pointerup"});
+eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
+viewport={width:760,height:610,left:0,top:0};evaluate("resize();reset()");
 
 evaluate("reset();material='onyx';soundOn=false;globalThis.modeBead=beads[5];beads[5].v=123");
 const beforeSwitch=evaluate("beads.map(b=>b.s)");
@@ -349,7 +367,7 @@ eventHandlers["simulation-click"].fn();
 assert.equal(evaluate("mode"),"simulation");
 assert.equal(cabinetMock.dataset.mode,"simulation");
 assert.deepEqual(modeButtonsMock.map(b=>b.pressed),["false","true"]);
-assert.match(hintsMock[".mouse-note"].textContent,/centre/);
+assert.match(hintsMock[".mouse-note"].textContent,/pick up/);
 assert.match(canvas["aria-label"],/Simulation mode/);
 assert.ok(evaluate("scale")<classicScale);
 assert.equal(evaluate("length"),cordLength);
@@ -372,130 +390,174 @@ viewport={width:760,height:610,left:0,top:0};
 evaluate("resize();reset()");
 console.log("Full swing envelope fits desktop, phone portrait and phone landscape without shortening the cord.");
 
-// The finger creates a material-coordinate barrier and a real fixed pin.
-evaluate("setBeadCount(19);reset();soundOn=false;middleHeld=true");
-const sGrip=evaluate("(beads[8].s+beads[9].s)/2");
-const gripPos=evaluate("at("+sGrip+")");
-const gripPixel=point(gripPos.x,gripPos.y);
-let rightPrevented=false;
-eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:gripPixel.x,clientY:gripPixel.y,preventDefault(){rightPrevented=true}});
-assert.ok(rightPrevented);
-assert.equal(evaluate("finger.split"),9,"A right click separates the two intended groups");
-assert.ok(evaluate("heldRope&&heldRope.nodes.length>35"),"The grip switches to an articulated rope");
+
 function assertFingerBarrier(){
- assert.ok(evaluate("!finger||beads.every((b,i)=>i<finger.split?b.s<=finger.s-FINGER_CLEARANCE+1e-6:b.s>=finger.s+FINGER_CLEARANCE-1e-6)"),"No bead crosses the held finger");
- assert.ok(evaluate("!finger||beads.every((b,i)=>!i||b.s-beads[i-1].s>=DIAM-1e-6)"),"The held bead groups do not overlap in material coordinates");
+ assert.ok(evaluate("!finger||beads.every((b,i)=>i<finger.split?b.s<=finger.s-FINGER_CLEARANCE+1e-6:b.s>=finger.s+FINGER_CLEARANCE-1e-6)"));
+ assert.ok(evaluate("!finger||beads.every((b,i)=>!i||b.s-beads[i-1].s>=DIAM-1e-6)"));
  assert.ok(evaluate("beads.every(b=>b.s>=MIN-1e-6&&b.s<=MAX+1e-6)"));
 }
-function assertPin(){
- assert.ok(evaluate("heldRope.nodes[heldRope.pin].x===heldRope.anchor.x&&heldRope.nodes[heldRope.pin].y===heldRope.anchor.y"),"The fulcrum remains fixed");
- assert.ok(evaluate("heldRope.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)&&Number.isFinite(n.px)&&Number.isFinite(n.py))"),"All rope particles remain finite");
+function assertSim(){
+ assert.ok(evaluate("simRope.nodes.every(n=>[n.x,n.y,n.px,n.py].every(Number.isFinite))"));
+ assert.ok(evaluate("beads.every((b,i)=>Number.isFinite(b.s)&&Number.isFinite(b.v)&&b.s>=MIN-1e-5&&b.s<=MAX+1e-5&&(!i||b.s-beads[i-1].s>=DIAM-1e-5))"),"Beads stay on the cord without material-coordinate overlap");
+ assert.ok(evaluate("simStops().every(g=>beads.every((b,i)=>i<g.split?b.s<=g.s-FINGER_CLEARANCE+1e-5:b.s>=g.s+FINGER_CLEARANCE-1e-5))"),"Feasible grips prevent beads crossing");
+ assert.ok(evaluate("[...simRope.grips.values()].every(g=>Math.hypot(simRope.nodes[g.idx].x-g.x,simRope.nodes[g.idx].y-g.y)<1e-5)"),"Every grip is independently pinned");
 }
-assertFingerBarrier();
-const anchorPos=evaluate("({...heldRope.anchor})");
-pointer("pointerdown",anchorPos.x,anchorPos.y,"mouse",1);
-assert.equal(evaluate("heldRope.grab.kind"),"anchor");
-pointer("pointermove",380,155,"mouse",1);
-pointer("pointerup",380,155,"mouse",1);
-assert.ok(Math.abs(evaluate("heldRope.anchor.y")-155)<1,"The visible fingertip can be dragged upward to suspend the loop");
-for(let i=0;i<240;i++){
- if(i%12===0)scroll(220,0,{buttons:4});
- evaluate("step(1/120)");
- assertFingerBarrier();
- assertPin();
+function frames(n){evaluate("for(let i=0;i<"+n+";i++)step(1/120)");assertSim();}
+function averageY(){return evaluate("simRope.nodes.reduce((sum,n)=>sum+n.y,0)/ROPE_SEGMENTS");}
+function perimeter(){return evaluate("simRope.nodes.reduce((sum,n,i)=>{const q=simRope.nodes[(i+1)%ROPE_SEGMENTS];return sum+Math.hypot(n.x-q.x,n.y-q.y)},0)");}
+function touch(name,id,x,y,primary=false){
+ const p=point(x,y);testNow+=16;
+ eventHandlers[name].fn({isPrimary:primary,button:0,pointerId:id,pointerType:"touch",clientX:p.x,clientY:p.y,type:name,preventDefault(){}});
 }
-evaluate("middleHeld=false;selected=3");
-const pinBefore=evaluate("({...heldRope.anchor})"),ropeBefore=evaluate("heldRope.nodes.map(n=>({x:n.x,y:n.y}))");
-for(let i=0;i<240;i++){
- if(i%20===0)scroll(200,0,{buttons:0});
- evaluate("step(1/120)");
- assertFingerBarrier();
- assertPin();
+function touchAt(name,id,s,primary=false){
+ const q=evaluate("at("+s+")");touch(name,id,q.x,q.y,primary);
 }
-assert.deepEqual(evaluate("({...heldRope.anchor})"),pinBefore,"Ordinary wheel swings the free arm rather than the grip");
-const measuredRopeLength=evaluate("heldRope.nodes.reduce((sum,n,i)=>{const q=heldRope.nodes[(i+1)%heldRope.nodes.length];return sum+Math.hypot(n.x-q.x,n.y-q.y)},0)");
-// Check the actual geometric perimeter, not only material coordinates.
-assert.ok(Math.abs(measuredRopeLength/evaluate("length")-1)<.03,"The closed cord remains approximately length-preserving under wheel input");
-const ropeAfter=evaluate("heldRope.nodes.map(n=>({x:n.x,y:n.y}))");
-assert.ok(ropeAfter.some((n,i)=>Math.hypot(n.x-ropeBefore[i].x,n.y-ropeBefore[i].y)>15),"Wheel input makes the rope move");
-assert.equal(evaluate("finger.split"),9,"Swinging cannot move beads between the held groups");
-// Pull a free portion above the virtual finger. The second branch can
-// remain hanging while the selected section moves independently.
-evaluate("moveHeldAnchor({x:CX,y:235});for(let i=0;i<180;i++)step(1/120)");
-const swingIdx=evaluate("ropeNodeAt(finger.s/2)");
-evaluate("setHeldGrab('node',"+swingIdx+",{x:CX+95,y:110});for(let i=0;i<120;i++)step(1/120)");
-assert.ok(evaluate("heldRope.nodes["+swingIdx+"].y<heldRope.anchor.y-60"),"A free branch can be lifted over the finger");
-assert.ok(evaluate("heldRope.nodes.some(n=>n.s>finger.s&&n.y>heldRope.anchor.y+40)"),"The other branch can remain hanging below the grip");
-assertPin();assertFingerBarrier();
-evaluate("finishHeldGrab(false)");
-// A cross-branch collision has its own sound/impact event.
-evaluate("heldRope.contacts.clear();const ia=ropeNodeAt(beads[3].s),ib=ropeNodeAt(beads[12].s);heldRope.nodes[ia].x=CX-10;heldRope.nodes[ia].y=FLIP_Y;heldRope.nodes[ia].px=CX-15;heldRope.nodes[ia].py=FLIP_Y;heldRope.nodes[ib].x=CX+10;heldRope.nodes[ib].y=FLIP_Y;heldRope.nodes[ib].px=CX+15;heldRope.nodes[ib].py=FLIP_Y;beads[3].s=heldRope.nodes[ia].s;beads[12].s=heldRope.nodes[ib].s;syncHeldPath()");
-assert.ok(evaluate("heldArmContacts(1/120)")>80,"Opposing moving groups generate a spatial impact");
-eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:gripPixel.x,clientY:gripPixel.y,preventDefault(){}});
-assert.equal(evaluate("finger"),null,"The next right click releases the finger");
-assert.equal(evaluate("heldRope"),null,"Releasing the grip restores the ordinary loop");
-assert.equal(evaluate("path.length"),evaluate("referencePath.length"));
-let menuPrevented=false;
-eventHandlers.contextmenu.fn({preventDefault(){menuPrevented=true}});
-assert.ok(menuPrevented,"The context menu does not interrupt the grip");
+// A released object starts falling without requiring a first interaction.
+evaluate("reset();soundOn=false;setBeadCount(19)");
+const beforeFall=averageY();
+frames(120);assert.ok(averageY()>beforeFall+120,"Unheld cord falls under gravity");
+frames(480);
+const floorGap=evaluate("deskBounds(28).maxY-Math.max(...simRope.nodes.slice(1).map(n=>n.y))");
+assert.ok(floorGap<5,"A falling rope reaches the floor: "+floorGap);
+assert.equal(evaluate("simRope.grips.size"),0);
+assert.ok(Math.abs(perimeter()/cordLength-1)<.06,"Cord length on the floor stays approximately constant: "+perimeter()/cordLength);
+const settled=averageY();frames(240);
+assert.ok(Math.abs(averageY()-settled)<100,"The rope remains near the floor");
+function minSpatialGap(){
+ return evaluate("(()=>{let d=Infinity;for(let i=0;i<N;i++)for(let j=i+1;j<N;j++){const a=at(beads[i].s),b=at(beads[j].s);d=Math.min(d,Math.hypot(a.x-b.x,a.y-b.y))}return d})()");
+}
+assert.ok(minSpatialGap()>evaluate("DIAM")*.78,"The resting pile must not contain deeply overlapping beads");
+console.log("Free fall, floor contact, settling, spatial separation and retained physical cord length passed.");
 
-// The second touch pins the cord; the first becomes the free-arm drag.
-evaluate("reset();soundOn=false;middleHeld=false");
-pointer("pointerdown",380,93,"touch",1);
-assert.ok(evaluate("rotating"));
-const touchGrip=evaluate("at((beads[7].s+beads[8].s)/2)");
-const touchPixel=point(touchGrip.x,touchGrip.y);
-eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:2,clientX:touchPixel.x,clientY:touchPixel.y,preventDefault(){}});
-assert.equal(evaluate("finger.pointerId"),2);
-assert.ok(captured.has(1)&&captured.has(2)&&evaluate("heldRope.grab!==null"));
-const touchSplit=evaluate("finger.split");
-pointer("pointermove",565,278,"touch",1);
-evaluate("for(let i=0;i<30;i++)step(1/120)");
-assert.equal(evaluate("finger.split"),touchSplit);
-assertFingerBarrier();assertPin();
-pointer("pointerup",565,278,"touch",1);
-assert.ok(!captured.has(1)&&captured.has(2)&&evaluate("heldRope!==null"),"Releasing the swinging finger leaves the grip held");
-eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
-assert.equal(evaluate("finger"),null);
-assert.ok(!captured.has(2)&&evaluate("heldRope===null"));
-// Pull the node opposite the grip around an entire circle. Its target
-// must be reachable at each angle, without any wall clamp, and the
-// constraint solver must leave the entire rope within the padded tray.
-evaluate("reset();placeFinger(length/2);moveHeldAnchor({x:CX,y:FLIP_Y});for(let i=0;i<180;i++)step(1/120);globalThis.wallTouches=0;globalThis.originalBoundPoint=boundPoint;boundPoint=(p,inset)=>{const q=originalBoundPoint(p,inset);if(q.x!==p.x||q.y!==p.y)wallTouches++;return q};setHeldGrab('node',0,{x:CX,y:FLIP_Y+length*.44})");
+// A first touch near the rope on a small phone can pick it up. It need
+// not land on the rendered cord or be the primary pointer.
+viewport={width:312,height:462,left:0,top:0};
+evaluate("resize();reset()");
+frames(600);
+const freeKnot=evaluate("at(0)");
+const reach=evaluate("20/scale");
+touch("pointerdown",1,freeKnot.x+reach,freeKnot.y,true);
+assert.equal(evaluate("simRope.grips.size"),1,"20 CSS px near the cord is sufficient on a small phone");
+assert.ok(captured.has(1));
+assert.equal(evaluate("visibleFinger()"),null);
+touch("pointermove",1,380,278,true);
+frames(180);
+const firstGrip=evaluate("({...simRope.grips.get(1)})");
+assert.ok(Math.abs(firstGrip.y-278)<140,"First touch lifts from the floor into the working area");
+const suspended=averageY();
+// Choose an exposed material coordinate away from the first grip.
+function freeCordPoint(exclude=[]){
+ const all=evaluate("simRope.nodes.map(n=>({s:n.s,x:n.x,y:n.y,nearest:Math.min(...beads.map(b=>Math.hypot(at(b.s).x-n.x,at(b.s).y-n.y)))}))");
+ const candidates=all.filter(n=>exclude.every(g=>Math.min(Math.abs(n.s-g.s),cordLength-Math.abs(n.s-g.s))>90));
+ return candidates.sort((a,b)=>b.nearest-a.nearest)[0];
+}
+const second=freeCordPoint([firstGrip]);
+touch("pointerdown",2,second.x,second.y);
+assert.ok(evaluate("simRope.grips.has(2)"),"Second touch on exposed cord becomes an independent grip");
+assert.ok(captured.has(1)&&captured.has(2));
+const g2=evaluate("({...simRope.grips.get(2)})");
+const third=freeCordPoint([firstGrip,g2]);
+touch("pointerdown",3,third.x,third.y);
+assert.ok(evaluate("simRope.grips.has(3)"),"Third touch on exposed cord is also supported");
+assert.equal(evaluate("simRope.grips.size"),3);
+assert.equal(evaluate("visibleFinger()"),null);
+touch("pointermove",2,700,140);
+frames(120);
+assert.ok(evaluate("simRope.grips.get(2).x!=="+g2.x+"||simRope.grips.get(2).y!=="+g2.y));
+assert.equal(evaluate("simRope.grips.get(1).x"),firstGrip.x,"Moving one grip does not move another");
+assert.equal(evaluate("simRope.grips.get(1).y"),firstGrip.y);
+assert.ok(evaluate("[...simRope.grips.values()].every(a=>[...simRope.grips.values()].every(b=>Math.hypot(a.x-b.x,a.y-b.y)<=Math.min(Math.abs(a.s-b.s),length-Math.abs(a.s-b.s))+2))"),"Grips cannot stretch the physical cord beyond its material reach");
+assert.ok(Math.abs(perimeter()/cordLength-1)<.08,"Length remains stable under multiple grips: "+perimeter()/cordLength);
+touch("pointerup",2,700,140);
+assert.equal(evaluate("simRope.grips.size"),2);
+assert.ok(captured.has(1)&&captured.has(3)&&!captured.has(2));
+touch("pointercancel",3,third.x,third.y);
+assert.equal(evaluate("simRope.grips.size"),1);
+assert.ok(captured.has(1)&&!captured.has(3));
+// A further touch directly on a bead slides that bead, without releasing
+// the suspending grip.
+let b=evaluate("at(beads[7].s)");
+touch("pointerdown",4,b.x,b.y);
+assert.equal(evaluate("simRope.actions.get(4).kind"),"bead");
+const heldS=evaluate("beads[7].s");
+b=evaluate("at(beads[7].s+55)");
+touch("pointermove",4,b.x,b.y);frames(24);
+assert.ok(evaluate("simRope.actions.get(4).target!=="+heldS),"Second finger can slide a bead");
+touch("pointerup",4,b.x,b.y);
+assert.ok(evaluate("simRope.grips.has(1)"));
+const releasedY=averageY();
+touch("pointerup",1,380,278,true);assert.equal(evaluate("simRope.grips.size"),0);
+assert.equal(captured.size,0);
+frames(600);
+assert.ok(averageY()>releasedY+40,"All fingers released: loop falls again rather than reverting to Classic");
+assert.equal(evaluate("mode"),"simulation");
+assert.ok(evaluate("simRope!==null"));
+console.log("Phone hit tolerance, three independent touch grips, length limits, separate release, bead sliding and gravity after release passed.");
+
+// Mouse right-click still provides a persistent visible grip, movable by
+// dragging its graphic; the cursor itself can temporarily pick up cord.
+viewport={width:760,height:610,left:0,top:0};
+evaluate("resize();reset();setBeadCount(25)");
+let p=evaluate("at(0)"),px=point(p.x,p.y);
+function right(){eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:px.x,clientY:px.y,preventDefault(){}});}
+right();assert.ok(evaluate("simRope.grips.has(VIRTUAL_GRIP)&&visibleFinger()!==null"));
+const virtual=evaluate("({...visibleFinger()})");
+pointer("pointerdown",virtual.x,virtual.y,"mouse",1);
+assert.equal(evaluate("simRope.actions.get(1).kind"),"virtual");
+pointer("pointermove",380,278,"mouse",1);pointer("pointerup",380,278,"mouse",1);
+frames(180);
+assert.ok(evaluate("simRope.grips.has(VIRTUAL_GRIP)"));
+const pivot=evaluate("({...visibleFinger()})");
+const beforeKick=evaluate("simRope.nodes.map(n=>({x:n.x,y:n.y}))");
+scroll(140,0,{buttons:0});frames(120);
+assert.equal(evaluate("visibleFinger().x"),pivot.x);
+assert.ok(evaluate("simRope.pending")<10);
+assert.ok(evaluate("simRope.nodes.map(n=>({x:n.x,y:n.y}))").some((n,i)=>Math.hypot(n.x-beforeKick[i].x,n.y-beforeKick[i].y)>15));
+right();assert.equal(evaluate("visibleFinger()"),null);
+assert.equal(evaluate("simRope.grips.size"),0);
+assert.ok(evaluate("simRope!==null"));
+frames(720);
+assert.ok(minSpatialGap()>evaluate("DIAM")*.78,"The maximum-count floor pile remains spatially separated");
+// With a centrally suspended loop, two independent grips can guide a
+// free branch through a full revolution inside the enlarged workspace.
+evaluate("reset();setBeadCount(19);globalThis.centreGrip=addSimGrip('centre',length/2,at(length/2));centreGrip.ox=centreGrip.oy=0;moveSimGrip('centre',{x:CX,y:FLIP_Y},performance.now())");
+frames(180);
+evaluate("globalThis.swingGrip=addSimGrip('swing',0,at(0));swingGrip.ox=swingGrip.oy=0");
 for(let i=0;i<=120;i++){
  const a=i/120*2*Math.PI;
- evaluate("moveHeldGrab({x:CX+Math.sin("+a+")*length*.44,y:FLIP_Y+Math.cos("+a+")*length*.44},performance.now());for(let j=0;j<4;j++)step(1/120)");
- assertPin();assertFingerBarrier();
+ evaluate("moveSimGrip('swing',{x:CX+Math.sin("+a+")*length*.42,y:FLIP_Y+Math.cos("+a+")*length*.42},performance.now())");
+ frames(4);
+ assert.equal(evaluate("simRope.walls.size"),0,"A guided swing about the centre should not contact the walls");
 }
-assert.equal(evaluate("wallTouches"),0,"A full guided revolution around a central grip does not hit the simulation walls");
-evaluate("boundPoint=originalBoundPoint;finishHeldGrab(true);reset()");
-console.log("Full 360-degree guided swing around a centred grip passed without wall contacts.");
+assert.ok(Math.abs(perimeter()/cordLength-1)<.08);
+evaluate("removeSimGrip('swing',true);removeSimGrip('centre',true)");
+assert.equal(evaluate("simRope.grips.size"),0);
+console.log("Full guided two-grip 360-degree swing completed without wall contacts.");
+console.log("Desktop virtual grip, mouse wheel swing, release to floor and maximum count passed.");
 
-evaluate("reset();setBeadCount(25);placeFinger((beads[11].s+beads[12].s)/2);");
-for(let i=0;i<15;i++){
- evaluate("moveHeldAnchor({x:CX+"+(i%2===0?-130:130)+",y:FLIP_Y});for(let j=0;j<20;j++)step(1/120)");
- assertFingerBarrier();assertPin();
-}
-evaluate("setBeadCount(19)");
-assert.equal(evaluate("finger"),null,"Changing count releases the virtual grip");
-evaluate("placeFinger(length/2);reset()");
-assert.equal(evaluate("finger"),null,"Reset releases the virtual grip");
-console.log("Articulated trick mode: fixed pin, independently raised branch, cross-branch clack, two-touch hold, maximum count and reset passed.");
+// A spatial collision between distant material coordinates responds even
+// if there are no grips. Isolate two beads and force an approaching contact.
+evaluate("reset();setBeadCount(7);const ia=ropeNodeAt(beads[0].s),ib=ropeNodeAt(beads[6].s);beads[0].s=simRope.nodes[ia].s;beads[6].s=simRope.nodes[ib].s;simRope.nodes[ia].x=CX-10;simRope.nodes[ia].y=FLIP_Y;simRope.nodes[ia].px=CX-15;simRope.nodes[ib].x=CX+10;simRope.nodes[ib].y=FLIP_Y;simRope.nodes[ib].px=CX+15;simRope.contacts.clear();");
+const contact=evaluate("globalThis.impactContacts=new Set();projectBeadContacts(new Map(),1/120,impactContacts)");
+assert.ok(contact>80,"Spatial contacts work even without a grip");
+assert.ok(evaluate("impactContacts.has('0:6')"));
+assert.ok(evaluate("Math.hypot(simSample(beads[0].s).x-simSample(beads[6].s).x,simSample(beads[0].s).y-simSample(beads[6].s).y)>20"),"Collision separates distant bead groups");
+console.log("Ungripped nonadjacent bead spatial collision passed.");
 
-// Switching away from a held simulation cancels captures and restores the
-// Classic interaction model without losing count or preferences.
-evaluate("reset();setBeadCount(21);placeFinger(length/2,2)");
-captured.add(2);
-evaluate("activePointer=1");captured.add(1);
+// Switching modes or changing count releases pointer capture, without
+// losing settings or leaving the rope solver active in Classic.
+evaluate("reset();setBeadCount(21);soundOn=false;material='onyx'");
+touchAt("pointerdown",1,0,true);
+assert.ok(captured.has(1));
 const beforeReturn=evaluate("beads.map(b=>b.s)");
 eventHandlers["classic-click"].fn();
 assert.equal(evaluate("mode"),"classic");
 assert.equal(cabinetMock.dataset.mode,"classic");
 assert.deepEqual(modeButtonsMock.map(b=>b.pressed),["true","false"]);
 assert.match(hintsMock[".touch-note"].textContent,/holds beads/);
-assert.ok(!captured.has(1)&&!captured.has(2)&&evaluate("heldRope===null&&finger===null&&activePointer===null"));
+assert.ok(!captured.has(1)&&evaluate("simRope===null&&finger===null&&activePointer===null"));
 assert.equal(evaluate("path.length"),evaluate("referencePath.length"));
 assert.deepEqual(evaluate("beads.map(b=>b.s)"),beforeReturn);
 assert.equal(evaluate("scale"),classicScale);
 assert.ok(evaluate("N===21&&material==='onyx'&&!soundOn"));
-console.log("Returning to Classic releases captures and restores its scale and physics without resetting preferences.");
+console.log("Returning to Classic releases captures and restores original scale and physics without resetting preferences.");
