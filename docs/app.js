@@ -8,6 +8,7 @@ const GRAVITY=690, SLIDE_DAMPING=1.85, MAX_FLIP_SPEED=12, FLIP_DAMPING=3.6;
 const SCROLL_TORQUE_GAIN=.020, SCROLL_RESPONSE=18;
 const MIN_BEADS=7, DEFAULT_BEADS=19, MAX_BEADS=25, BEAD_SPACING=DIAM+.3;
 let N=DEFAULT_BEADS;
+let mode="classic";
 const beads=[];
 const path=[];
 const palette={
@@ -53,6 +54,10 @@ function makePath(){
 }
 buildWood();makePath();
 const length=path.at(-1).s,MIN=40,MAX=length-40;
+// From a central grip, no point on a closed loop can travel farther than
+// half its perimeter. Allow another 110 units for the tassel and solver
+// stretch on every side, without changing the physical cord or bead size.
+const SIM_SWING_DIAMETER=length+220;
 // A small, damped, length-preserving deformation model. The reference loop
 // is the unstressed shape; the live loop bends and stretches with bead load.
 const referencePath=path.map(p=>({...p}));
@@ -151,7 +156,12 @@ function placeFinger(s,pointerId=null){
  }
  finger={s:clampFingerS(s,split),split,pointerId};
  fitFingerGroups();
- startHeldRope();
+ if(mode==="simulation")startHeldRope();
+}
+function moveFinger(s){
+ if(!finger)return;
+ finger.s=clampFingerS(s,finger.split);
+ fitFingerGroups();
 }
 // Experimental trick physics: a closed ring of Verlet particles with
 // fixed material-length constraints, pinned at the virtual finger. The
@@ -401,8 +411,9 @@ function resize(){
  const box=canvas.getBoundingClientRect(), dpr=Math.min(window.devicePixelRatio||1,2.5);
  canvas.width=Math.max(1,Math.round(box.width*dpr));canvas.height=Math.max(1,Math.round(box.height*dpr));
  logicalWidth=box.width;logicalHeight=box.height;
- const effectiveWidth=box.width<560?FLIP_DIAMETER:W;
- scale=Math.max(.001,Math.min(box.width/effectiveWidth,box.height/FLIP_DIAMETER));
+ const effectiveWidth=mode==="simulation"?SIM_SWING_DIAMETER:box.width<560?FLIP_DIAMETER:W;
+ const effectiveHeight=mode==="simulation"?SIM_SWING_DIAMETER:FLIP_DIAMETER;
+ scale=Math.max(.001,Math.min(box.width/effectiveWidth,box.height/effectiveHeight));
  offsetX=box.width/2-CX*scale;offsetY=box.height/2-FLIP_Y*scale;
  ctx.setTransform(dpr,0,0,dpr,0,0);
 }
@@ -498,7 +509,7 @@ function finishDragMotion(now,cancelled=false){
 }
 
 function pointerDown(e){
- // A second touch pinches the cord and becomes the stationary grip.
+ // A second touch pinches the cord: a sliding stop in Classic, a stationary grip in Simulation.
  if(!heldRope&&e.pointerType==="touch"&&!e.isPrimary){
   if(activePointer!==null&&finger===null){
    const cord=nearest(worldPoint(e));
@@ -547,7 +558,14 @@ function pointerDown(e){
  canvas.setPointerCapture(e.pointerId);e.preventDefault();
 }
 function pointerMove(e){
- if(finger&&e.pointerId===finger.pointerId){moveHeldAnchor(deskPoint(e));return;}
+ if(finger&&e.pointerId===finger.pointerId){
+  if(heldRope)moveHeldAnchor(deskPoint(e));
+  else{
+   const cord=nearest(worldPoint(e));
+   if(cord.dist<75)moveFinger(cord.s);
+  }
+  return;
+ }
  if(e.pointerId!==activePointer)return;
  if(heldRope){moveHeldGrab(deskPoint(e),performance.now());return;}
  if(rotating){trackFlipMotion(screenPoint(e),performance.now());return;}
@@ -800,6 +818,36 @@ function loop(now){
  while(physicsRemainder>=1/120){step(1/120);physicsRemainder-=1/120}
  draw();requestAnimationFrame(loop);
 }
+const cabinet=document.querySelector(".cabinet");
+const modeButtons=document.querySelectorAll(".mode-button");
+const modeHints={
+ classic:{
+  mouse:"Scroll: turn · Middle + scroll: slide · Right-click: hold",
+  touch:"Drag knot to flip · Second finger holds beads",
+  label:"Komboloi, Classic mode. Drag beads to slide. Drag the knot or exposed cord to flip. Scroll to turn; middle button plus scroll slides beads. Right-click or F holds beads against a virtual finger. A second touch holds the cord. Q and E turn; Escape releases the finger; Home resets."
+ },
+ simulation:{
+  mouse:"Right-click to grip · Drag grip to centre · Flick free cord · Scroll to swing · Middle + scroll: slide",
+  touch:"Second touch grips · Move grip to centre · Flick free cord",
+  label:"Komboloi, Simulation mode. Right-click or F to grip. Drag the virtual finger toward the centre for full swings. Flick a free branch or scroll to swing; middle button plus scroll slides beads. On touch, a second finger anchors the grip. Escape releases the grip; Home resets."
+ }
+};
+function setMode(next){
+ if(!Object.hasOwn(modeHints,next)||next===mode)return mode;
+ // A mode change changes the viewport and possibly the coordinate frame.
+ // End any active gestures, not the current bead positions or settings.
+ clearFinger();cancelGesture();middleHeld=false;
+ angularV=0;wheelAngularImpulse=0;wheelRemainder=0;
+ mode=next;
+ cabinet.dataset.mode=mode;
+ for(const button of modeButtons)button.setAttribute("aria-pressed",String(button.dataset.mode===mode));
+ for(const device of ["mouse","touch"])document.querySelector("."+device+"-note").textContent=modeHints[mode][device];
+ canvas.setAttribute("aria-label",modeHints[mode].label);
+ resize();
+ return mode;
+}
+for(const button of modeButtons)button.addEventListener("click",()=>setMode(button.dataset.mode));
+
 document.querySelectorAll(".material").forEach(button=>button.addEventListener("click",()=>{
  material=button.dataset.material;wakeAudio();
  document.querySelectorAll(".material").forEach(b=>{const active=b===button;b.classList.toggle("active",active);b.setAttribute("aria-pressed",String(active))});

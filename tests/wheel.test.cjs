@@ -14,15 +14,23 @@ const mockContext={
  putImageData(){},createRadialGradient(){return mockGradient},fillRect(){},setTransform(){}
 };
 const captured=new Set();
+let viewport={width:760,height:610,left:0,top:0};
+const cabinetMock={dataset:{mode:"classic"}};
+const hintsMock={".mouse-note":{textContent:""},".touch-note":{textContent:""}};
+const modeButtonsMock=["classic","simulation"].map((mode,i)=>({
+ dataset:{mode},pressed:i===0?"true":"false",
+ setAttribute(name,value){if(name==="aria-pressed")this.pressed=value},
+ addEventListener(name,fn){eventHandlers[mode+"-"+name]={fn}}
+}));
 const canvas={
  setPointerCapture(id){captured.add(id)},hasPointerCapture(id){return captured.has(id)},releasePointerCapture(id){captured.delete(id)},
- getContext(){return mockContext},getBoundingClientRect(){return {width:760,height:610,left:0,top:0}},
+ getContext(){return mockContext},getBoundingClientRect(){return viewport},setAttribute(name,value){this[name]=value},
  addEventListener(name,fn,opts){eventHandlers[name]={fn,opts}}
 };
 const countSliderMock={value:"19",addEventListener(name,fn){eventHandlers["count-"+name]={fn}}};
 const countReadoutMock={value:"19"};
 const sandbox={
- document:{querySelector(selector){return selector==="#bead-count"?countSliderMock:selector==="#bead-count-value"?countReadoutMock:canvas},createElement(){return canvas},querySelectorAll(){return []}},
+ document:{querySelector(selector){return selector==="#bead-count"?countSliderMock:selector==="#bead-count-value"?countReadoutMock:selector===".cabinet"?cabinetMock:hintsMock[selector]||canvas},createElement(){return canvas},querySelectorAll(selector){return selector===".mode-button"?modeButtonsMock:[]}},
  window:{devicePixelRatio:1,addEventListener(name,fn){eventHandlers["window-"+name]={fn}}},navigator:{userActivation:{hasBeenActive:false,isActive:false}},
  performance:{now(){return testNow}},ResizeObserver:class {observe(){}},requestAnimationFrame(){}
 };
@@ -302,6 +310,68 @@ assert.equal(evaluate("angle"),Math.PI/2,"The middle-button grip takes priority 
 evaluate("middleHeld=false;reset()");
 console.log("Load-dependent balance torque, free settling and held grip passed.");
 
+// Classic keeps the v0.6 material-coordinate finger and the original scale.
+assert.equal(evaluate("mode"),"classic");
+assert.equal(cabinetMock.dataset.mode,"classic");
+const classicScale=evaluate("scale");
+evaluate("setBeadCount(19);reset();soundOn=false;middleHeld=true");
+const classicGrip=evaluate("(beads[8].s+beads[9].s)/2");
+const classicPoint=evaluate("at("+classicGrip+")");
+const classicPixel=point(classicPoint.x,classicPoint.y);
+eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:classicPixel.x,clientY:classicPixel.y,preventDefault(){}});
+assert.equal(evaluate("finger.split"),9,"Classic has the same material-coordinate stop");
+assert.equal(evaluate("heldRope"),null,"Classic never activates articulated physics");
+assert.equal(evaluate("path.length"),evaluate("referencePath.length"));
+for(let i=0;i<60;i++){
+ if(i%12===0)scroll(220,0,{buttons:4});
+ evaluate("step(1/120)");
+ assertFingerBarrier();
+}
+evaluate("clearFinger();reset();middleHeld=false");
+pointer("pointerdown",380,93,"touch",1);
+const oldStop=evaluate("at((beads[7].s+beads[8].s)/2)");
+const stopPixel=point(oldStop.x,oldStop.y);
+eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:2,clientX:stopPixel.x,clientY:stopPixel.y,preventDefault(){}});
+assert.ok(captured.has(1)&&captured.has(2)&&evaluate("finger!==null&&heldRope===null&&rotating"));
+const beforeStop=evaluate("finger.s");
+const newStop=evaluate("at(finger.s+14)");
+pointer("pointermove",newStop.x,newStop.y,"touch",2);
+assert.ok(evaluate("finger.s")>beforeStop+5,"Classic's second finger still moves the stop along the cord");
+assertFingerBarrier();
+eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
+assert.ok(captured.has(1)&&!captured.has(2)&&evaluate("finger===null&&rotating"),"Releasing the Classic stop leaves the first touch active");
+pointer("pointerup",380,93,"touch",1);
+
+evaluate("reset();material='onyx';soundOn=false;globalThis.modeBead=beads[5];beads[5].v=123");
+const beforeSwitch=evaluate("beads.map(b=>b.s)");
+const cordLength=evaluate("length");
+eventHandlers["simulation-click"].fn();
+assert.equal(evaluate("mode"),"simulation");
+assert.equal(cabinetMock.dataset.mode,"simulation");
+assert.deepEqual(modeButtonsMock.map(b=>b.pressed),["false","true"]);
+assert.match(hintsMock[".mouse-note"].textContent,/centre/);
+assert.match(canvas["aria-label"],/Simulation mode/);
+assert.ok(evaluate("scale")<classicScale);
+assert.equal(evaluate("length"),cordLength);
+assert.deepEqual(evaluate("beads.map(b=>b.s)"),beforeSwitch);
+assert.ok(evaluate("beads[5]===modeBead&&beads[5].v===123&&N===19&&material==='onyx'&&!soundOn"));
+assert.equal(evaluate("setMode('invalid')"),"simulation");
+evaluate("reset()");
+assert.equal(evaluate("mode"),"simulation","Reset stays in the chosen mode");
+console.log("Mode selector, Classic stop and two-touch handling, preserved bead state and mode-specific scale passed.");
+
+// The full closed-loop reach plus tassel fits around a central grip,
+// even when the real viewport is narrow. Test actual desk coordinates.
+for(const [width,height] of [[1200,780],[760,610],[312,462],[680,320]]){
+ viewport={width,height,left:0,top:0};
+ evaluate("resize()");
+ assert.ok(evaluate("Math.min(CX-deskBounds(86).minX,deskBounds(86).maxX-CX,FLIP_Y-deskBounds(86).minY,deskBounds(86).maxY-FLIP_Y)>length/2"),"A centred grip has full reach and tassel clearance in "+width+"x"+height);
+ assert.equal(evaluate("length"),cordLength);
+}
+viewport={width:760,height:610,left:0,top:0};
+evaluate("resize();reset()");
+console.log("Full swing envelope fits desktop, phone portrait and phone landscape without shortening the cord.");
+
 // The finger creates a material-coordinate barrier and a real fixed pin.
 evaluate("setBeadCount(19);reset();soundOn=false;middleHeld=true");
 const sGrip=evaluate("(beads[8].s+beads[9].s)/2");
@@ -388,6 +458,19 @@ assert.ok(!captured.has(1)&&captured.has(2)&&evaluate("heldRope!==null"),"Releas
 eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
 assert.equal(evaluate("finger"),null);
 assert.ok(!captured.has(2)&&evaluate("heldRope===null"));
+// Pull the node opposite the grip around an entire circle. Its target
+// must be reachable at each angle, without any wall clamp, and the
+// constraint solver must leave the entire rope within the padded tray.
+evaluate("reset();placeFinger(length/2);moveHeldAnchor({x:CX,y:FLIP_Y});for(let i=0;i<180;i++)step(1/120);globalThis.wallTouches=0;globalThis.originalBoundPoint=boundPoint;boundPoint=(p,inset)=>{const q=originalBoundPoint(p,inset);if(q.x!==p.x||q.y!==p.y)wallTouches++;return q};setHeldGrab('node',0,{x:CX,y:FLIP_Y+length*.44})");
+for(let i=0;i<=120;i++){
+ const a=i/120*2*Math.PI;
+ evaluate("moveHeldGrab({x:CX+Math.sin("+a+")*length*.44,y:FLIP_Y+Math.cos("+a+")*length*.44},performance.now());for(let j=0;j<4;j++)step(1/120)");
+ assertPin();assertFingerBarrier();
+}
+assert.equal(evaluate("wallTouches"),0,"A full guided revolution around a central grip does not hit the simulation walls");
+evaluate("boundPoint=originalBoundPoint;finishHeldGrab(true);reset()");
+console.log("Full 360-degree guided swing around a centred grip passed without wall contacts.");
+
 evaluate("reset();setBeadCount(25);placeFinger((beads[11].s+beads[12].s)/2);");
 for(let i=0;i<15;i++){
  evaluate("moveHeldAnchor({x:CX+"+(i%2===0?-130:130)+",y:FLIP_Y});for(let j=0;j<20;j++)step(1/120)");
@@ -398,3 +481,21 @@ assert.equal(evaluate("finger"),null,"Changing count releases the virtual grip")
 evaluate("placeFinger(length/2);reset()");
 assert.equal(evaluate("finger"),null,"Reset releases the virtual grip");
 console.log("Articulated trick mode: fixed pin, independently raised branch, cross-branch clack, two-touch hold, maximum count and reset passed.");
+
+// Switching away from a held simulation cancels captures and restores the
+// Classic interaction model without losing count or preferences.
+evaluate("reset();setBeadCount(21);placeFinger(length/2,2)");
+captured.add(2);
+evaluate("activePointer=1");captured.add(1);
+const beforeReturn=evaluate("beads.map(b=>b.s)");
+eventHandlers["classic-click"].fn();
+assert.equal(evaluate("mode"),"classic");
+assert.equal(cabinetMock.dataset.mode,"classic");
+assert.deepEqual(modeButtonsMock.map(b=>b.pressed),["true","false"]);
+assert.match(hintsMock[".touch-note"].textContent,/holds beads/);
+assert.ok(!captured.has(1)&&!captured.has(2)&&evaluate("heldRope===null&&finger===null&&activePointer===null"));
+assert.equal(evaluate("path.length"),evaluate("referencePath.length"));
+assert.deepEqual(evaluate("beads.map(b=>b.s)"),beforeReturn);
+assert.equal(evaluate("scale"),classicScale);
+assert.ok(evaluate("N===21&&material==='onyx'&&!soundOn"));
+console.log("Returning to Classic releases captures and restores its scale and physics without resetting preferences.");

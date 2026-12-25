@@ -55,3 +55,24 @@ footer{padding-top:13px;display:flex;justify-content:space-between;gap:12px;alig
 /* Keep the gesture hint appropriate to the primary pointing device. */
 .touch-note{display:none}
 @media (pointer:coarse){.mouse-note{display:none}.touch-note{display:inline}}
+
+/* The recessed mode selector is a single two-position control. */
+.top{flex-wrap:wrap}
+.header-controls{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-left:auto}
+.mode-control{display:inline-flex;gap:2px;background:linear-gradient(#a38d6b,#c7b18b);border:1px solid #8e7858;border-radius:9px;padding:3px;box-shadow:inset 0 2px 3px #442e1d65,0 1px 0 #fff8}
+.mode-button{min-height:33px;padding:6px 12px;border-radius:5px;font-size:.8rem}
+.mode-button[aria-pressed=true]{color:#fff3d4;border-color:#78512b;background:linear-gradient(#926834,#76502a);box-shadow:inset 0 1px 3px #2b190f66,0 1px 0 #f6e8cd80;text-shadow:0 1px 2px #3d2316}
+.desk-note{max-width:calc(100% - 48px);text-align:right}
+/* The enlarged tray and independent simulation scale both contribute to
+   usable space. Classic retains its original tray and drawing scale. */
+.cabinet[data-mode=simulation]{width:min(100%,1440px)}
+.cabinet[data-mode=simulation] .desk{height:clamp(420px,76vh,820px);height:clamp(420px,76dvh,820px)}
+@media(max-width:620px){
+ .header-controls{margin-left:auto}
+ .mode-button{min-height:36px;padding:6px 10px}
+ .desk-note{max-width:calc(100% - 24px)}
+ .cabinet[data-mode=simulation] .desk{height:clamp(380px,70dvh,680px)}
+}
+@media(orientation:landscape) and (max-height:500px){
+ .cabinet[data-mode=simulation] .desk{height:clamp(280px,81dvh,400px)}
+}

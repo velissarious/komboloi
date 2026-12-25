@@ -8,15 +8,21 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main class="cabinet">
+<main class="cabinet" data-mode="classic">
   <header class="top">
     <div class="brand"><div class="brand-mark" aria-hidden="true">◉</div><div><h1>Komboloi</h1><p>Human Error Prevention System</p></div></div>
-    <div class="edition">AI Development Edition</div>
+    <div class="header-controls">
+      <div class="edition">AI Development Edition</div>
+      <div class="mode-control" role="group" aria-label="Komboloi mode">
+        <button class="mode-button" data-mode="classic" aria-pressed="true" title="Semi-rigid, relaxed bead handling">Classic</button>
+        <button class="mode-button" data-mode="simulation" aria-pressed="false" title="Flexible held rope for swings and tricks">Simulation</button>
+      </div>
+    </div>
   </header>
   <section class="desk" aria-label="Interactive komboloi">
-    <canvas id="beads" tabindex="0" aria-label="Komboloi. Drag the knot or exposed cord in a circle to flip the komboloi. Scroll to rotate. Hold the middle mouse button while scrolling, drag beads or use the arrow keys to slide them. Right-click the cord or press F to grip and release it. Drag the virtual finger to lift the grip, then drag or flick a free branch or scroll to swing it. A second touch anchors the grip until released. Q and E rotate. Escape releases the finger. Home resets. Click the desk first if sound is not enabled."></canvas>
+    <canvas id="beads" tabindex="0" aria-label="Komboloi, Classic mode. Drag beads to slide. Drag the knot or exposed cord to flip. Scroll to turn; middle button plus scroll slides beads. Right-click or F holds beads against a virtual finger. A second touch holds the cord. Q and E turn; Escape releases the finger; Home resets."></canvas>
     <div class="desk-label"><span>Μην ανησυχείς.</span><small>There is no need to worry.</small></div>
-    <div class="desk-note"><span class="mouse-note">Scroll: turn/swing · Middle + scroll: slide · Right-click: grip</span><span class="touch-note">Drag knot to flip · Second finger grips · Flick free cord</span></div>
+    <div class="desk-note"><span class="mouse-note">Scroll: turn · Middle + scroll: slide · Right-click: hold</span><span class="touch-note">Drag knot to flip · Second finger holds beads</span></div>
   </section>
   <div class="control-panel">
     <fieldset><legend>Bead material</legend>
@@ -35,7 +41,7 @@
       <button id="reset" class="reset">Reset</button>
     </div>
   </div>
-  <footer><span>While the machines compile, man contemplates.</span><span class="version">HEPS · v0.7-dev</span></footer>
+  <footer><span>While the machines compile, man contemplates.</span><span class="version">HEPS · v0.8-dev</span></footer>
 </main>
 <script src="app.js"></script>
 </body>

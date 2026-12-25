@@ -1,6 +1,6 @@
 # Komboloi — Human Error Prevention System (HEPS)
 
-**Status:** Private development prototype, v0.7-dev (25 December 2026)  
+**Status:** Private development prototype, v0.8-dev (25 December 2026)  
 **Origin:** Created collaboratively with ChatGPT.
 
 > While the machines compile, man contemplates.
@@ -52,6 +52,8 @@ Version 0.7-dev experiments with a true stationary grip: placing the finger ente
 - **Mouse:** Right-click near the cord to pinch it. Drag the visible finger upward to lift the grip, then grab and flick a free portion of the cord around the grip. Ordinary scrolling kicks the branch containing the selected bead; middle-button scrolling slides the beads. Right-click again or Escape releases the grip.
 - **Touch:** While the first touch holds the knot or a bead, place the second touch on the cord. This becomes the stationary grip. Move the grip upward if needed, flick a free branch with the first touch, and repeat while the grip remains held. Lifting the grip finger returns to the ordinary loop.
 - The held grip maintains two bead groups; they can swing on opposite sides and produce the existing material-specific clack on approaching spatial contact. The prototype is a 2D particle-and-constraint model, not a fully accurate rope or hand simulation. Releasing the grip restores the ordinary loop shape approximately, so that transition can look abrupt. The automated tests verify a stationary grip, lifting one branch while the other hangs, cross-branch impact detection and two-touch capture. Real browser and phone playtesting of repeated tricks is still pending.
+
+Version 0.8-dev makes the two interaction styles explicit with one mode selector. **Classic** is the default: the semi-rigid v0.6 loop, including the sliding fingertip stop, individual bead flicks and ordinary rotation. **Simulation** enables the articulated v0.7 rope when a finger grips the cord. The ungripped loop still rotates normally. Simulation expands the wooden desk and independently fits a square swing envelope based on the actual loop perimeter plus tassel clearance. The cord length, bead dimensions and count range remain identical; the projected beads are smaller, especially on narrow phones. Drag the grip near the centre of the desk for the greatest swing clearance. A grip near an edge can still encounter the boundary. Changing modes releases the grip and ends active gestures, but retains bead positions, count, material and sound preference. Reset stays in the selected mode. Automated tests exercise both mode buttons, Classic two-touch handling, setting and capture preservation, full swing clearance at desktop and phone viewport dimensions, and a complete guided revolution around a central grip with no wall contacts. Actual browser rendering and freehand trick feel still require playtesting. Both remain private development experiments pending approval.
 
 ## Possible next steps
 
