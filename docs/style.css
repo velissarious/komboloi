@@ -51,3 +51,7 @@ footer{padding-top:13px;display:flex;justify-content:space-between;gap:12px;alig
 @media(max-width:620px){.count-control{max-width:none;flex:1 1 145px}.count-control input{height:40px}}
 
 [hidden]{display:none!important}
+
+/* Keep the gesture hint appropriate to the primary pointing device. */
+.touch-note{display:none}
+@media (pointer:coarse){.mouse-note{display:none}.touch-note{display:inline}}

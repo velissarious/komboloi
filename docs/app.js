@@ -252,7 +252,17 @@ canvas.addEventListener("pointerdown",pointerDown);canvas.addEventListener("poin
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
 canvas.addEventListener("lostpointercapture",e=>{if(e.pointerId===activePointer){angularV=0;cancelGesture();}});
 
-// The wheel drives the strand in either direction, without page scrolling.
+// Scroll by itself turns the complete loop. Holding the middle mouse button
+// temporarily switches to the original bead-sliding gesture.
+let middleHeld=false;
+canvas.addEventListener("mousedown",e=>{
+ if(e.button===1){middleHeld=true;angularV=0;e.preventDefault();}
+});
+canvas.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();});
+window.addEventListener("mouseup",e=>{if(e.button===1)middleHeld=false;});
+window.addEventListener("blur",()=>{middleHeld=false;});
+window.addEventListener("pointercancel",e=>{if(e.pointerType==="mouse")middleHeld=false;});
+
 // Normalize discrete mouse wheels (pixels/lines/pages) and smooth trackpads.
 // Impulses are bounded; gravity and bead collisions still govern the movement.
 function spinWheel(e){
@@ -261,9 +271,18 @@ function spinWheel(e){
  if(dragging!==-1||rotating)return;
  const pixels=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?100:1);
  const delta=Math.max(-260,Math.min(260,pixels));
+ wakeAudio();
+ // Some browsers omit pressed-button state on WheelEvent; remember the
+ // middle button from mousedown until mouseup anywhere in the window.
+ if(!middleHeld&&!(e.buttons&4)){
+  angle+=delta*.0025;
+  angularV=clamp(angularV+delta*.011,MAX_FLIP_SPEED);
+  wheelRemainder=0;
+  return;
+ }
+ angularV=0; // Hold the orientation steady while sliding the beads.
  const impulse=delta*3.1;
  for(const bead of beads)bead.v=Math.max(-1100,Math.min(1100,bead.v+impulse));
- wakeAudio();
  // A short tactile click per detent; fine trackpad events accumulate.
  if(Math.sign(wheelRemainder)!==Math.sign(delta))wheelRemainder=0;
  wheelRemainder+=delta;

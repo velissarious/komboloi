@@ -23,7 +23,7 @@ const countSliderMock={value:"19",addEventListener(name,fn){eventHandlers["count
 const countReadoutMock={value:"19"};
 const sandbox={
  document:{querySelector(selector){return selector==="#bead-count"?countSliderMock:selector==="#bead-count-value"?countReadoutMock:canvas},createElement(){return canvas},querySelectorAll(){return []}},
- window:{devicePixelRatio:1},navigator:{userActivation:{hasBeenActive:false,isActive:false}},
+ window:{devicePixelRatio:1,addEventListener(name,fn){eventHandlers["window-"+name]={fn}}},navigator:{userActivation:{hasBeenActive:false,isActive:false}},
  performance:{now(){return testNow}},ResizeObserver:class {observe(){}},requestAnimationFrame(){}
 };
 const context=vm.createContext(sandbox);
@@ -34,7 +34,7 @@ assert.ok(wheel,"The canvas registers a wheel handler");
 assert.equal(wheel.opts.passive,false);
 function scroll(deltaY,deltaMode=0,modifiers={}){
  let prevented=false;
- wheel.fn({deltaY,deltaMode,preventDefault(){prevented=true},...modifiers});
+ wheel.fn({deltaY,deltaMode,buttons:4,preventDefault(){prevented=true},...modifiers});
  return prevented;
 }
 function center(){return evaluate("beads.reduce((sum,b)=>sum+b.s,0)/N");}
@@ -60,7 +60,51 @@ assert.equal(scroll(0),false,"Horizontal-only/zero vertical input is ignored");
 evaluate("reset()");
 scroll(999999);
 assert.ok(evaluate("beads.every(b=>Math.abs(b.v)<=1100)"),"Large inputs are bounded");
-console.log("Wheel interaction checks passed.");
+console.log("Middle-button wheel bead-sliding checks passed.");
+
+// Unmodified wheel motion rotates the whole object, rather than directly
+// imparting bead velocity. The middle button is a momentary modifier.
+evaluate("reset()");
+assert.ok(scroll(100,0,{buttons:0}));
+assert.ok(evaluate("angle>0&&angularV>0"));
+assert.ok(evaluate("beads.every(b=>b.v===0)"),"No direct bead impulse on unmodified wheel");
+const firstWheelAngle=evaluate("angle");
+advance();
+assert.ok(evaluate("angle")>firstWheelAngle,"Wheel rotation retains momentum");
+evaluate("reset()");
+assert.ok(scroll(-100,0,{buttons:0}));
+assert.ok(evaluate("angle<0&&angularV<0"));
+evaluate("reset()");
+for(let i=0;i<8;i++)scroll(10,0,{buttons:0});
+assert.ok(evaluate("angle>.1"));
+scroll(1e8,0,{buttons:0});
+assert.ok(evaluate("Math.abs(angularV)<=MAX_FLIP_SPEED"));
+evaluate("reset()");
+assert.equal(scroll(80,0,{buttons:0,ctrlKey:true}),false);
+assert.equal(scroll(80,0,{buttons:0,metaKey:true}),false);
+assert.equal(evaluate("angle"),0);
+
+let autoScrollPrevented=false;
+evaluate("angularV=2");
+eventHandlers.mousedown.fn({button:1,preventDefault(){autoScrollPrevented=true}});
+assert.ok(autoScrollPrevented,"Middle-button press prevents browser autoscroll");
+assert.equal(evaluate("angularV"),0,"Holding the middle button steadies the loop for sliding");
+assert.ok(scroll(100,0,{buttons:0}),"Middle hold works even if WheelEvent omits button state");
+assert.ok(evaluate("beads[0].v>0"));
+assert.equal(evaluate("angle"),0,"Middle hold does not rotate the loop directly");
+eventHandlers["window-mouseup"].fn({button:1});
+assert.ok(scroll(100,0,{buttons:0}));
+assert.ok(evaluate("angle>0"),"Releasing the middle button immediately restores rotation");
+eventHandlers.mousedown.fn({button:1,preventDefault(){}});
+eventHandlers["window-blur"].fn();
+assert.equal(evaluate("middleHeld"),false,"Losing window focus clears the modifier");
+eventHandlers.mousedown.fn({button:1,preventDefault(){}});
+eventHandlers["window-pointercancel"].fn({pointerType:"mouse"});
+assert.equal(evaluate("middleHeld"),false,"Cancelled mouse gesture clears the modifier");
+let auxPrevented=false;
+eventHandlers.auxclick.fn({button:1,preventDefault(){auxPrevented=true}});
+assert.ok(auxPrevented,"Middle auxiliary click prevents default browser behavior");
+console.log("Unmodified wheel rotation, momentum and momentary middle-button modifier passed.");
 
 // A quick release carries the cursor's actual velocity; a pause or cancellation does not.
 evaluate("reset();dragging=8;beginDragMotion(beads[dragging].s,100);trackDragMotion(beads[dragging].s+80,130);finishDragMotion(135)");
