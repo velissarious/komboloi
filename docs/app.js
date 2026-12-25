@@ -66,9 +66,10 @@ function rebuildCord(){
   const x=CX+(p.x-CX)*(1+flex.pinch*.004*Math.sin(Math.PI*t))+flex.bend*t*t;
   const y=p.y+flex.sag*t*t;
   if(i)total+=Math.hypot(x-previousX,y-previousY);
-  const live=path[i];live.x=x;live.y=y;live.s=total;
+  const live=path[i]||(path[i]={});live.x=x;live.y=y;live.s=total;
   previousX=x;previousY=y;
  }
+ path.length=referencePath.length;
  // Preserve the actual arc length so bead spacing, collision distances and
  // pointer coordinates continue to use the same material coordinate s.
  const correction=length/total;
@@ -110,7 +111,7 @@ function at(s){
 // A virtual fingertip pinches one material coordinate of the cord.
 // The number of beads on either side is retained until the grip is released.
 const FINGER_CLEARANCE=DIAM/2+7;
-let finger=null;
+let finger=null,heldRope=null;
 function fingerLimits(split){
  const low=split?MIN+(split-1)*DIAM+FINGER_CLEARANCE:MIN;
  const high=split<N?MAX-(N-split-1)*DIAM-FINGER_CLEARANCE:MAX;
@@ -137,6 +138,7 @@ function clearFinger(){
  if(!finger)return;
  const pointer=finger.pointerId;
  finger=null;
+ endHeldRope();
  if(pointer!==null&&canvas.hasPointerCapture?.(pointer))canvas.releasePointerCapture(pointer);
 }
 function placeFinger(s,pointerId=null){
@@ -149,11 +151,192 @@ function placeFinger(s,pointerId=null){
  }
  finger={s:clampFingerS(s,split),split,pointerId};
  fitFingerGroups();
+ startHeldRope();
 }
-function moveFinger(s){
+// Experimental trick physics: a closed ring of Verlet particles with
+// fixed material-length constraints, pinned at the virtual finger. The
+// two paths from finger to knot can hang and swing independently.
+const ROPE_SEGMENTS=48, ROPE_ITERATIONS=12, ROPE_NODE_SPEED=1800;
+function deskPoint(e){
+ const p=screenPoint(e);return {x:CX+p.x,y:FLIP_Y+p.y};
+}
+function rotateToDesk(p,a){
+ const x=p.x-CX,y=p.y-FLIP_Y,c=Math.cos(a),s=Math.sin(a);
+ return {x:CX+x*c-y*s,y:FLIP_Y+x*s+y*c};
+}
+function ropeNodeAt(s){
+ const ns=heldRope.nodes;let best=0,dist=Infinity;
+ for(let i=0;i<ns.length;i++){
+  const d0=Math.abs(ns[i].s-s),d=Math.min(d0,length-d0);
+  if(d<dist){dist=d;best=i;}
+ }
+ return best;
+}
+function syncHeldPath(){
+ const ns=heldRope.nodes;
+ path.length=ns.length+1;
+ for(let i=0;i<ns.length;i++){
+  const n=ns[i],p=path[i]||(path[i]={});p.x=n.x;p.y=n.y;p.s=n.s;
+ }
+ const p=path[ns.length]||(path[ns.length]={});p.x=ns[0].x;p.y=ns[0].y;p.s=length;
+}
+function startHeldRope(){
  if(!finger)return;
- finger.s=clampFingerS(s,finger.split);
- fitFingerGroups();
+ const oldAngle=angle;
+ const primaryS=activePointer===null?null:rotating?0:dragging>=0?beads[dragging].s:null;
+ const coords=[0,finger.s];
+ for(let i=1;i<ROPE_SEGMENTS;i++){
+  const s=i*length/ROPE_SEGMENTS;
+  if(Math.abs(s-finger.s)>7)coords.push(s);
+ }
+ coords.sort((a,b)=>a-b);
+ const nodes=coords.map(s=>{
+  const q=rotateToDesk(at(s),oldAngle);
+  return {s,x:q.x,y:q.y,px:q.x,py:q.y,mass:.35};
+ });
+ const pin=coords.indexOf(finger.s),n=nodes[pin];
+ heldRope={nodes,pin,anchor:{x:n.x,y:n.y},grab:null,pending:0,contacts:new Set()};
+ // All held coordinates are now in the desk frame. The finger stays put
+ // while the remaining cord hangs and reacts to its own weight.
+ angle=0;angularV=0;wheelAngularImpulse=0;
+ rotating=false;dragging=-1;dragMotion=null;flipMotion=null;
+ syncHeldPath();
+ if(primaryS!==null){
+  const idx=ropeNodeAt(primaryS),p=nodes[idx];
+  if(idx!==pin)heldRope.grab={kind:"node",idx,x:p.x,y:p.y,previousX:p.x,previousY:p.y,time:performance.now(),vx:0,vy:0};
+ }
+}
+function endHeldRope(){
+ if(!heldRope)return;
+ const ns=heldRope.nodes,k=ns[0];
+ let x=0,y=0;
+ for(const n of ns){x+=n.x-k.x;y+=n.y-k.y;}
+ // Match the old loop approximately to the direction of the released cord.
+ const a=Math.hypot(x,y)>1?Math.atan2(y,x)-Math.PI/2:0;
+ heldRope=null;
+ cancelGesture();angle=a;angularV=0;wheelAngularImpulse=0;resetFlex();
+}
+function deskBounds(inset){
+ return {minX:-offsetX/scale+inset,maxX:(logicalWidth-offsetX)/scale-inset,
+   minY:-offsetY/scale+inset,maxY:(logicalHeight-offsetY)/scale-inset};
+}
+function boundPoint(p,inset){
+ const b=deskBounds(inset);
+ return {x:Math.max(b.minX,Math.min(b.maxX,p.x)),y:Math.max(b.minY,Math.min(b.maxY,p.y))};
+}
+function moveHeldAnchor(p){
+ if(heldRope)heldRope.anchor=boundPoint(p,32);
+}
+function heldNodeTarget(grab){
+ const h=heldRope,n=h.nodes[grab.idx],a=h.anchor;
+ const reach0=Math.abs(n.s-finger.s),reach=Math.min(reach0,length-reach0)*.985;
+ let p=boundPoint(grab,grab.idx===0?86:31);
+ const dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy);
+ if(d>reach&&d>0)p={x:a.x+dx/d*reach,y:a.y+dy/d*reach};
+ return p;
+}
+function setHeldGrab(kind,idx,p){
+ heldRope.grab={kind,idx,x:p.x,y:p.y,previousX:p.x,previousY:p.y,time:performance.now(),vx:0,vy:0};
+}
+function moveHeldGrab(p,now){
+ const g=heldRope?.grab;if(!g)return;
+ if(g.kind==="anchor"){moveHeldAnchor(p);return;}
+ const elapsed=Math.max(4,now-g.time);
+ g.vx=g.vx*.25+clamp((p.x-g.previousX)*1000/elapsed,ROPE_NODE_SPEED)*.75;
+ g.vy=g.vy*.25+clamp((p.y-g.previousY)*1000/elapsed,ROPE_NODE_SPEED)*.75;
+ g.x=p.x;g.y=p.y;g.previousX=p.x;g.previousY=p.y;g.time=now;
+}
+function finishHeldGrab(cancelled=false){
+ const h=heldRope,g=h?.grab;if(!g)return;
+ if(g.kind==="node"){
+  const n=h.nodes[g.idx],age=performance.now()-g.time;
+  const freshness=cancelled||age>120?0:Math.max(0,1-age/140);
+  n.px=n.x-g.vx*freshness/120;n.py=n.y-g.vy*freshness/120;
+ }
+ h.grab=null;
+}
+function kickHeldArm(delta){
+ heldRope.pending=clamp(heldRope.pending+delta*2.7,ROPE_NODE_SPEED);
+}
+function stepHeldRope(dt){
+ const h=heldRope,ns=h.nodes,pin=h.pin,grab=h.grab?.kind==="node"?h.grab:null;
+ for(const n of ns)n.mass=.35;
+ ns[0].mass+=1.7;
+ for(const b of beads)ns[ropeNodeAt(b.s)].mass+=1;
+ // Blend mouse-wheel impulses into a lateral kick around the finger. The
+ // selected bead determines which of the two branches receives the swing.
+ const kick=h.pending*(-Math.expm1(-18*dt));h.pending-=kick;
+ const left=selected<finger.split;
+ for(let i=0;i<ns.length;i++){
+  const n=ns[i];
+  if(i===pin||i===grab?.idx)continue;
+  const dx=n.x-h.anchor.x,dy=n.y-h.anchor.y,d=Math.hypot(dx,dy);
+  if(kick&&d>4&&i!==0&&((n.s<finger.s)===left)){
+   const leverage=Math.min(1,d/130);
+   n.px+=dy/d*kick*dt*leverage;n.py-=dx/d*kick*dt*leverage;
+  }
+  let vx=(n.x-n.px)*.992,vy=(n.y-n.py)*.992;
+  const speed=Math.hypot(vx,vy),max=ROPE_NODE_SPEED*dt;
+  if(speed>max){vx*=max/speed;vy*=max/speed;}
+  n.px=n.x;n.py=n.y;n.x+=vx;n.y+=vy+GRAVITY*1.2*dt*dt;
+ }
+ const pinned=(i)=>i===pin||i===grab?.idx;
+ const target=grab?heldNodeTarget(grab):null;
+ if(grab){const n=ns[grab.idx];n.px=n.x;n.py=n.y;}
+ for(let pass=0;pass<ROPE_ITERATIONS;pass++){
+  ns[pin].x=h.anchor.x;ns[pin].y=h.anchor.y;
+  if(grab){ns[grab.idx].x=target.x;ns[grab.idx].y=target.y;}
+  // Alternate traversal so corrections do not favor either branch.
+  for(let k=0;k<ns.length;k++){
+   const i=pass%2?k:ns.length-1-k,j=(i+1)%ns.length,a=ns[i],b=ns[j];
+   const rest=j===0?length-a.s:b.s-a.s;
+   const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||.0001;
+   const wa=pinned(i)?0:1/a.mass,wb=pinned(j)?0:1/b.mass,sum=wa+wb;
+   if(!sum)continue;
+   const correction=(d-rest)/d;
+   a.x+=dx*correction*wa/sum;a.y+=dy*correction*wa/sum;
+   b.x-=dx*correction*wb/sum;b.y-=dy*correction*wb/sum;
+  }
+  for(let i=0;i<ns.length;i++){
+   if(pinned(i))continue;
+   const n=ns[i],p=boundPoint(n,i===0?86:32);
+   if(p.x!==n.x){n.x=p.x;n.px=n.x;}
+   if(p.y!==n.y){n.y=p.y;n.py=n.y;}
+  }
+ }
+ ns[pin].x=ns[pin].px=h.anchor.x;ns[pin].y=ns[pin].py=h.anchor.y;
+ if(grab){ns[grab.idx].x=target.x;ns[grab.idx].y=target.y;}
+ syncHeldPath();
+}
+// Cross-branch collisions are spatial, unlike the usual adjacent-bead
+// contacts along the cord. They give a clack when one group strikes the
+// other and gently push their free rope particles away from each other.
+function heldArmContacts(dt){
+ const h=heldRope,contacts=new Set(),pushes=new Map();let hit=0,moved=false;
+ function addPush(idx,dx,dy){
+  if(idx===h.pin||idx===h.grab?.idx)return;
+  const v=pushes.get(idx)||{x:0,y:0};v.x+=dx;v.y+=dy;pushes.set(idx,v);
+ }
+ for(let i=0;i<finger.split;i++)for(let j=finger.split;j<N;j++){
+  const a=beads[i],b=beads[j],p=at(a.s),q=at(b.s),dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy);
+  if(d>=DIAM*.90)continue;
+  const key=i+":"+j;contacts.add(key);
+  const aIdx=ropeNodeAt(a.s),bIdx=ropeNodeAt(b.s),na=h.nodes[aIdx],nb=h.nodes[bIdx];
+  const nx=d>.001?dx/d:Math.cos(p.t+Math.PI/2),ny=d>.001?dy/d:Math.sin(p.t+Math.PI/2);
+  const vaX=(na.x-na.px)/dt+a.v*Math.cos(p.t),vaY=(na.y-na.py)/dt+a.v*Math.sin(p.t);
+  const vbX=(nb.x-nb.px)/dt+b.v*Math.cos(q.t),vbY=(nb.y-nb.py)/dt+b.v*Math.sin(q.t);
+  const approach=(vaX-vbX)*nx+(vaY-vbY)*ny;
+  if(!h.contacts.has(key)&&approach>80)hit=Math.max(hit,approach);
+  if(aIdx===bIdx)continue;
+  const push=Math.min(5,Math.max(0,DIAM*.90-d)*.18);
+  addPush(aIdx,-nx*push,-ny*push);addPush(bIdx,nx*push,ny*push);
+ }
+ for(const [idx,v] of pushes){
+  const n=h.nodes[idx],m=Math.hypot(v.x,v.y),limit=m>8?8/m:1;
+  const p=boundPoint({x:n.x+v.x*limit,y:n.y+v.y*limit},idx===0?86:32);
+  n.x=p.x;n.y=p.y;moved=true;
+ }
+ h.contacts=contacts;if(moved)syncHeldPath();return hit;
 }
 function reset(){
  clearFinger();resetFlex();beads.length=0; const center=length/2;
@@ -315,15 +498,15 @@ function finishDragMotion(now,cancelled=false){
 }
 
 function pointerDown(e){
- // A second touch can hold the cord while the first touch turns or slides.
- if(e.pointerType==="touch"&&!e.isPrimary){
+ // A second touch pinches the cord and becomes the stationary grip.
+ if(!heldRope&&e.pointerType==="touch"&&!e.isPrimary){
   if(activePointer!==null&&finger===null){
    const cord=nearest(worldPoint(e));
    if(cord.dist<50){placeFinger(cord.s,e.pointerId);canvas.setPointerCapture(e.pointerId);e.preventDefault();}
   }
   return;
  }
- // Right-click toggles the virtual grip without tying up the left button.
+ // Right-click toggles the grip without tying up the left button.
  if(e.button===2&&e.pointerType!=="touch"){
   e.preventDefault();
   if(finger)clearFinger();
@@ -332,6 +515,21 @@ function pointerDown(e){
    if(cord.dist<50){wakeAudio();placeFinger(cord.s);}
   }
   return;
+ }
+ if(heldRope){
+  if(e.button>0||activePointer!==null||e.pointerId===finger.pointerId)return;
+  const p=deskPoint(e),cord=nearest(p),h=heldRope;
+  if(finger.pointerId===null&&Math.hypot(p.x-h.anchor.x,p.y-h.anchor.y)<35){
+   setHeldGrab("anchor",h.pin,p);
+  }else if(cord.dist<55||Math.hypot(p.x-path[0].x,p.y-path[0].y)<65){
+   let best=0,distance=Infinity;
+   for(let i=0;i<N;i++){const q=at(beads[i].s),d=Math.hypot(p.x-q.x,p.y-q.y);if(d<distance){distance=d;best=i;}}
+   selected=best;
+   const idx=ropeNodeAt(cord.s);
+   if(idx===h.pin)return;
+   setHeldGrab("node",idx,p);
+  }else return;
+  wakeAudio();activePointer=e.pointerId;canvas.setPointerCapture(e.pointerId);e.preventDefault();return;
  }
  if(!e.isPrimary||e.button>0||activePointer!==null)return;
  wakeAudio();
@@ -349,12 +547,9 @@ function pointerDown(e){
  canvas.setPointerCapture(e.pointerId);e.preventDefault();
 }
 function pointerMove(e){
- if(finger&&e.pointerId===finger.pointerId){
-  const cord=nearest(worldPoint(e));
-  if(cord.dist<75)moveFinger(cord.s);
-  return;
- }
+ if(finger&&e.pointerId===finger.pointerId){moveHeldAnchor(deskPoint(e));return;}
  if(e.pointerId!==activePointer)return;
+ if(heldRope){moveHeldGrab(deskPoint(e),performance.now());return;}
  if(rotating){trackFlipMotion(screenPoint(e),performance.now());return;}
  if(dragging<0)return;
  const p=worldPoint(e);
@@ -365,7 +560,8 @@ function release(e){
  if(finger&&e.pointerId===finger.pointerId){clearFinger();return;}
  if(e.pointerId!==activePointer)return;
  const cancelled=e.type==="pointercancel";
- if(rotating)finishFlipMotion(performance.now(),cancelled);
+ if(heldRope)finishHeldGrab(cancelled);
+ else if(rotating)finishFlipMotion(performance.now(),cancelled);
  else finishDragMotion(performance.now(),cancelled);
  cancelGesture();
 }
@@ -373,7 +569,7 @@ canvas.addEventListener("pointerdown",pointerDown);canvas.addEventListener("poin
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
 canvas.addEventListener("lostpointercapture",e=>{
  if(finger&&e.pointerId===finger.pointerId){clearFinger();return;}
- if(e.pointerId===activePointer){angularV=0;cancelGesture();}
+ if(e.pointerId===activePointer){finishHeldGrab(true);angularV=0;cancelGesture();}
 });
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
 
@@ -393,20 +589,21 @@ window.addEventListener("pointercancel",e=>{if(e.pointerType==="mouse")middleHel
 function spinWheel(e){
  if(e.ctrlKey||e.metaKey||!e.deltaY||!Number.isFinite(e.deltaY))return;
  e.preventDefault();
- if(dragging!==-1||rotating)return;
+ if(dragging!==-1||rotating||heldRope?.grab)return;
  const pixels=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?100:1);
  const delta=Math.max(-260,Math.min(260,pixels));
  wakeAudio();
  // Some browsers omit pressed-button state on WheelEvent; remember the
  // middle button from mousedown until mouseup anywhere in the window.
  if(!middleHeld&&!(e.buttons&4)){
+  if(heldRope){kickHeldArm(delta);wheelRemainder=0;return;}
   // A notched mouse supplies discrete events, but the loop must not jump.
   // Queue a bounded angular impulse and feed it into the fixed-step simulation.
   wheelAngularImpulse=clamp(angularV+wheelAngularImpulse+delta*SCROLL_TORQUE_GAIN,MAX_FLIP_SPEED)-angularV;
   wheelRemainder=0;
   return;
  }
- angularV=0;wheelAngularImpulse=0; // Hold the orientation steady while sliding the beads.
+ angularV=0;wheelAngularImpulse=0;if(heldRope)heldRope.pending=0; // Slide beads, rather than kicking the held arm.
  const impulse=delta*3.1;
  for(const bead of beads)bead.v=Math.max(-1100,Math.min(1100,bead.v+impulse));
  // A short tactile click per detent; fine trackpad events accumulate.
@@ -426,7 +623,7 @@ canvas.addEventListener("keydown",e=>{
   beads[selected].v+=direction*400;
   if(e.key===" ") selected=(selected+1)%N;
  }else if(e.key.toLowerCase()==="q"||e.key.toLowerCase()==="e"){
-  e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;wheelAngularImpulse=0;}
+  e.preventDefault();if(activePointer===null){const dir=e.key.toLowerCase()==="q"?-1:1;if(heldRope)kickHeldArm(dir*100);else{angle+=dir*Math.PI/12;angularV=0;wheelAngularImpulse=0;}}
  }else if(e.key.toLowerCase()==="f"){
   e.preventDefault();if(finger)clearFinger();else placeFinger(beads[selected].s+DIAM/2);
  }else if(e.key==="Escape"){clearFinger();e.preventDefault();}
@@ -454,7 +651,7 @@ function balanceAcceleration(){
 function step(dt){
  // Let the free loop settle with its shifting centre of mass. Deliberate
  // scrolling takes priority, and holding the loop or beads steadies it.
- if(!rotating&&dragging<0&&!middleHeld){
+ if(!heldRope&&!rotating&&dragging<0&&!middleHeld){
   // Exponentially spread each wheel detent over multiple simulation steps.
   // Closely spaced detents blend together rather than snapping to new angles.
   const delivered=wheelAngularImpulse*(-Math.expm1(-SCROLL_RESPONSE*dt));
@@ -467,7 +664,7 @@ function step(dt){
    angularV=0;wheelAngularImpulse=0;
   }
  }
- updateFlex(dt);
+ if(heldRope)stepHeldRope(dt);else updateFlex(dt);
  for(let i=0;i<N;i++){
   const b=beads[i],q=at(b.s);
   if(i===dragging){
@@ -505,6 +702,7 @@ function step(dt){
   }
  }
  if(finger)fitFingerGroups();
+ if(heldRope)hit=Math.max(hit,heldArmContacts(dt));
  if(hit>105)click(Math.min(1,hit/800));
 }
 function drawCord(){
@@ -587,7 +785,15 @@ function draw(){
  ctx.drawImage(canvasTexture,0,0,logicalWidth,logicalHeight);
  ctx.save();ctx.translate(offsetX,offsetY);ctx.scale(scale,scale);
  ctx.translate(CX,FLIP_Y);ctx.rotate(angle);ctx.translate(-CX,-FLIP_Y);
- drawCord();beads.forEach(drawBead);drawHead();drawFinger();ctx.restore();
+ drawCord();beads.forEach(drawBead);
+ if(heldRope){
+  // The knot is a free particle common to the two branches. Orient the
+  // tassel away from the adjacent cord segments, not the old fixed knot.
+  const k=path[0],a=path[1],b=path[path.length-2];
+  const dx=a.x+b.x-2*k.x,dy=a.y+b.y-2*k.y;
+  ctx.save();ctx.translate(k.x,k.y);ctx.rotate(Math.atan2(dy,dx)-Math.PI/2);ctx.translate(-CX,-CY);drawHead();ctx.restore();
+ }else drawHead();
+ drawFinger();ctx.restore();
 }
 function loop(now){
  physicsRemainder+=Math.min(.04,(now-lastFrame)/1000);lastFrame=now;
