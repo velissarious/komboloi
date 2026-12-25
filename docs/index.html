@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#292018">
+<title>Komboloi — Human Error Prevention System</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="cabinet">
+  <header class="top">
+    <div class="brand"><div class="brand-mark" aria-hidden="true">◉</div><div><h1>Komboloi</h1><p>Human Error Prevention System</p></div></div>
+    <div class="edition">AI Development Edition</div>
+  </header>
+  <section class="desk" aria-label="Interactive komboloi">
+    <canvas id="beads" tabindex="0" aria-label="Komboloi. Scroll the wheel in either direction, drag beads, or use the arrow keys to slide them. Click the desk first if sound is not enabled."></canvas>
+    <div class="desk-label"><span>Μην ανησυχείς.</span><small>There is no need to worry.</small></div>
+    <div class="desk-note">Scroll, drag or flick the beads along the cord.</div>
+  </section>
+  <div class="control-panel">
+    <fieldset><legend>Bead material</legend>
+      <div class="materials" role="group" aria-label="Bead material">
+        <button class="material active" data-material="amber" aria-pressed="true"><i class="swatch amber"></i>Amber</button>
+        <button class="material" data-material="olive" aria-pressed="false"><i class="swatch olive"></i>Olive wood</button>
+        <button class="material" data-material="onyx" aria-pressed="false"><i class="swatch onyx"></i>Onyx</button>
+      </div>
+    </fieldset>
+    <div class="count-control">
+      <label for="bead-count">Beads <output id="bead-count-value" for="bead-count">19</output></label>
+      <input id="bead-count" type="range" min="7" max="25" step="1" value="19" aria-label="Number of beads">
+    </div>
+    <div class="actions">
+      <button id="sound" class="switch" aria-pressed="true" title="Toggle bead sounds. Click the desk first to enable audio if needed."><span class="lamp"></span><span>Sound on</span></button>
+      <button id="reset" class="reset">Reset</button>
+    </div>
+  </div>
+  <footer><span>While the machines compile, man contemplates.</span><span class="version">HEPS · v0.4</span></footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
