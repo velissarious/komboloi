@@ -66,35 +66,62 @@ console.log("Middle-button wheel bead-sliding checks passed.");
 // imparting bead velocity. The middle button is a momentary modifier.
 evaluate("reset()");
 assert.ok(scroll(100,0,{buttons:0}));
-assert.ok(evaluate("angle>0&&angularV>0"));
+assert.equal(evaluate("angle"),0,"A wheel detent never jumps the angle");
+assert.equal(evaluate("angularV"),0,"A wheel detent ramps velocity rather than setting it instantly");
+assert.ok(evaluate("wheelAngularImpulse>0"));
 assert.ok(evaluate("beads.every(b=>b.v===0)"),"No direct bead impulse on unmodified wheel");
-const firstWheelAngle=evaluate("angle");
+evaluate("step(1/120)");
+const firstWheelAngle=evaluate("angle"),firstWheelSpeed=evaluate("angularV");
+assert.ok(firstWheelAngle>0&&firstWheelAngle<.02,"First simulation step advances by a small, smooth amount");
+evaluate("step(1/120)");
+assert.ok(evaluate("angularV")>firstWheelSpeed,"Wheel torque ramps up smoothly");
 advance();
 assert.ok(evaluate("angle")>firstWheelAngle,"Wheel rotation retains momentum");
+evaluate("for(let i=0;i<480;i++)step(1/120)");
+assert.ok(evaluate("angle>.4&&angle<.7"),"Single detent settles to roughly the former total turn");
+assert.equal(evaluate("angularV"),0);
 evaluate("reset()");
 assert.ok(scroll(-100,0,{buttons:0}));
+assert.equal(evaluate("angle"),0);
+advance();
 assert.ok(evaluate("angle<0&&angularV<0"));
 evaluate("reset()");
 for(let i=0;i<8;i++)scroll(10,0,{buttons:0});
+assert.equal(evaluate("angle"),0);
+advance();
 assert.ok(evaluate("angle>.1"));
 scroll(1e8,0,{buttons:0});
-assert.ok(evaluate("Math.abs(angularV)<=MAX_FLIP_SPEED"));
+assert.ok(evaluate("Math.abs(angularV+wheelAngularImpulse)<=MAX_FLIP_SPEED"));
 evaluate("reset()");
 assert.equal(scroll(80,0,{buttons:0,ctrlKey:true}),false);
 assert.equal(scroll(80,0,{buttons:0,metaKey:true}),false);
 assert.equal(evaluate("angle"),0);
+assert.equal(evaluate("wheelAngularImpulse"),0);
 
+evaluate("reset()");
+for(let i=0;i<45;i++){
+ const before=evaluate("angle");
+ scroll(100,0,{buttons:0});
+ assert.equal(evaluate("angle"),before,"Repeated detents never introduce angular discontinuities");
+ evaluate("for(let j=0;j<12;j++)step(1/120)");
+}
+assert.ok(evaluate("angle>2*Math.PI"),"Continuous scrolling can complete a full turn");
+evaluate("reset()");
+scroll(100,0,{buttons:0});
 let autoScrollPrevented=false;
 evaluate("angularV=2");
 eventHandlers.mousedown.fn({button:1,preventDefault(){autoScrollPrevented=true}});
 assert.ok(autoScrollPrevented,"Middle-button press prevents browser autoscroll");
 assert.equal(evaluate("angularV"),0,"Holding the middle button steadies the loop for sliding");
+assert.equal(evaluate("wheelAngularImpulse"),0,"Middle-button press cancels undelivered wheel torque");
 assert.ok(scroll(100,0,{buttons:0}),"Middle hold works even if WheelEvent omits button state");
 assert.ok(evaluate("beads[0].v>0"));
 assert.equal(evaluate("angle"),0,"Middle hold does not rotate the loop directly");
 eventHandlers["window-mouseup"].fn({button:1});
 assert.ok(scroll(100,0,{buttons:0}));
-assert.ok(evaluate("angle>0"),"Releasing the middle button immediately restores rotation");
+assert.ok(evaluate("wheelAngularImpulse>0"),"Releasing the middle button immediately restores rotation");
+advance();
+assert.ok(evaluate("angle>0"));
 eventHandlers.mousedown.fn({button:1,preventDefault(){}});
 eventHandlers["window-blur"].fn();
 assert.equal(evaluate("middleHeld"),false,"Losing window focus clears the modifier");
@@ -104,7 +131,7 @@ assert.equal(evaluate("middleHeld"),false,"Cancelled mouse gesture clears the mo
 let auxPrevented=false;
 eventHandlers.auxclick.fn({button:1,preventDefault(){auxPrevented=true}});
 assert.ok(auxPrevented,"Middle auxiliary click prevents default browser behavior");
-console.log("Unmodified wheel rotation, momentum and momentary middle-button modifier passed.");
+console.log("Smooth unmodified wheel torque, continuous turning, momentum and momentary middle-button modifier passed.");
 
 // A quick release carries the cursor's actual velocity; a pause or cancellation does not.
 evaluate("reset();dragging=8;beginDragMotion(beads[dragging].s,100);trackDragMotion(beads[dragging].s+80,130);finishDragMotion(135)");

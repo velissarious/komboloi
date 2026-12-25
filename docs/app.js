@@ -5,6 +5,7 @@ const W=760,H=610, CX=380,CY=93,R=22, DIAM=43;
 // Rotate around the middle of the complete strand, not the knot at its end.
 const FLIP_Y=278, FLIP_DIAMETER=610;
 const GRAVITY=690, SLIDE_DAMPING=1.85, MAX_FLIP_SPEED=12, FLIP_DAMPING=3.6;
+const SCROLL_TORQUE_GAIN=.020, SCROLL_RESPONSE=18;
 const MIN_BEADS=7, DEFAULT_BEADS=19, MAX_BEADS=25, BEAD_SPACING=DIAM+.3;
 let N=DEFAULT_BEADS;
 const beads=[];
@@ -21,7 +22,7 @@ const soundBuffers=new Map(), soundLoading=new Set();
 let audioContext=null;
 const MAX_BEAD_SPEED=1700, MAX_FLICK_SPEED=1700;
 let dragMotion=null, flipMotion=null, activePointer=null;
-let wheelRemainder=0;
+let wheelRemainder=0, wheelAngularImpulse=0;
 const canvasTexture=document.createElement("canvas");
 canvasTexture.width=1100;canvasTexture.height=720;
 const tex=canvasTexture.getContext("2d");
@@ -61,7 +62,7 @@ function at(s){
 function reset(){
  beads.length=0; const center=length/2;
  for(let i=0;i<N;i++)beads.push({s:center+(i-(N-1)/2)*BEAD_SPACING,v:0,seed:i*517+11});
- cancelGesture();angularV=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;
+ cancelGesture();angularV=0;wheelAngularImpulse=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;
 }
 reset();
 
@@ -137,7 +138,7 @@ function worldPoint(e){
 }
 function clamp(value,limit){return Math.max(-limit,Math.min(limit,value))}
 function beginFlipMotion(p,now){
- angularV=0;
+ angularV=0;wheelAngularImpulse=0;
  flipMotion={last:Math.atan2(p.y,p.x),time:now,velocity:0};
 }
 function trackFlipMotion(p,now){
@@ -228,7 +229,7 @@ function pointerDown(e){
  if(knot||(distance>=56&&cord.dist<24)){
    rotating=true;beginFlipMotion(screenPoint(e),performance.now());
  }else if(distance<56){
-   angularV=0;dragging=idx;selected=idx;grabOffset=beads[idx].s-cord.s;target=beads[idx].s;beginDragMotion(target,performance.now());
+   angularV=0;wheelAngularImpulse=0;dragging=idx;selected=idx;grabOffset=beads[idx].s-cord.s;target=beads[idx].s;beginDragMotion(target,performance.now());
  }else return;
  activePointer=e.pointerId;
  canvas.setPointerCapture(e.pointerId);e.preventDefault();
@@ -256,7 +257,7 @@ canvas.addEventListener("lostpointercapture",e=>{if(e.pointerId===activePointer)
 // temporarily switches to the original bead-sliding gesture.
 let middleHeld=false;
 canvas.addEventListener("mousedown",e=>{
- if(e.button===1){middleHeld=true;angularV=0;e.preventDefault();}
+ if(e.button===1){middleHeld=true;angularV=0;wheelAngularImpulse=0;e.preventDefault();}
 });
 canvas.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();});
 window.addEventListener("mouseup",e=>{if(e.button===1)middleHeld=false;});
@@ -275,12 +276,13 @@ function spinWheel(e){
  // Some browsers omit pressed-button state on WheelEvent; remember the
  // middle button from mousedown until mouseup anywhere in the window.
  if(!middleHeld&&!(e.buttons&4)){
-  angle+=delta*.0025;
-  angularV=clamp(angularV+delta*.011,MAX_FLIP_SPEED);
+  // A notched mouse supplies discrete events, but the loop must not jump.
+  // Queue a bounded angular impulse and feed it into the fixed-step simulation.
+  wheelAngularImpulse=clamp(angularV+wheelAngularImpulse+delta*SCROLL_TORQUE_GAIN,MAX_FLIP_SPEED)-angularV;
   wheelRemainder=0;
   return;
  }
- angularV=0; // Hold the orientation steady while sliding the beads.
+ angularV=0;wheelAngularImpulse=0; // Hold the orientation steady while sliding the beads.
  const impulse=delta*3.1;
  for(const bead of beads)bead.v=Math.max(-1100,Math.min(1100,bead.v+impulse));
  // A short tactile click per detent; fine trackpad events accumulate.
@@ -300,15 +302,22 @@ canvas.addEventListener("keydown",e=>{
   beads[selected].v+=direction*400;
   if(e.key===" ") selected=(selected+1)%N;
  }else if(e.key.toLowerCase()==="q"||e.key.toLowerCase()==="e"){
-  e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;}
+  e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;wheelAngularImpulse=0;}
  }else if(e.key==="Home"){reset();e.preventDefault();}
 });
 function step(dt){
  // Free rotation with damped release momentum, no angle limit or upright spring.
  if(!rotating){
+  // Exponentially spread each wheel detent over multiple simulation steps.
+  // Closely spaced detents blend together rather than snapping to new angles.
+  const delivered=wheelAngularImpulse*(-Math.expm1(-SCROLL_RESPONSE*dt));
+  wheelAngularImpulse-=delivered;
+  angularV=clamp(angularV+delivered,MAX_FLIP_SPEED);
   angle+=angularV*dt;
   angularV*=Math.exp(-FLIP_DAMPING*dt);
-  if(Math.abs(angularV)<.012)angularV=0;
+  if(Math.abs(angularV)<.001&&Math.abs(wheelAngularImpulse)<.001){
+   angularV=0;wheelAngularImpulse=0;
+  }
  }
  for(let i=0;i<N;i++){
   const b=beads[i],q=at(b.s);
