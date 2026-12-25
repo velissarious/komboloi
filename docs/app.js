@@ -3,7 +3,7 @@ const canvas = document.querySelector("#beads");
 const ctx = canvas.getContext("2d", {alpha:false});
 const W=760,H=610, CX=380,CY=93,R=22, DIAM=43;
 // Rotate around the middle of the complete strand, not the knot at its end.
-const FLIP_Y=278, FLIP_DIAMETER=610;
+const FLIP_Y=278, FLIP_DIAMETER=680;
 const GRAVITY=690, SLIDE_DAMPING=1.85, MAX_FLIP_SPEED=12, FLIP_DAMPING=3.6;
 const SCROLL_TORQUE_GAIN=.020, SCROLL_RESPONSE=18;
 const MIN_BEADS=7, DEFAULT_BEADS=19, MAX_BEADS=25, BEAD_SPACING=DIAM+.3;
@@ -53,6 +53,54 @@ function makePath(){
 }
 buildWood();makePath();
 const length=path.at(-1).s,MIN=40,MAX=length-40;
+// A small, damped, length-preserving deformation model. The reference loop
+// is the unstressed shape; the live loop bends and stretches with bead load.
+const referencePath=path.map(p=>({...p}));
+const flex={bend:0,sag:0,pinch:0,bendV:0,sagV:0,pinchV:0};
+const FLEX_SPRING=42,FLEX_DAMPING=10;
+const FLEX_LIMIT={bend:55,sag:32,pinch:15};
+function rebuildCord(){
+ let total=0,previousX=0,previousY=0;
+ for(let i=0;i<referencePath.length;i++){
+  const p=referencePath[i],t=(p.y-CY)/(526-CY);
+  const x=CX+(p.x-CX)*(1+flex.pinch*.004*Math.sin(Math.PI*t))+flex.bend*t*t;
+  const y=p.y+flex.sag*t*t;
+  if(i)total+=Math.hypot(x-previousX,y-previousY);
+  const live=path[i];live.x=x;live.y=y;live.s=total;
+  previousX=x;previousY=y;
+ }
+ // Preserve the actual arc length so bead spacing, collision distances and
+ // pointer coordinates continue to use the same material coordinate s.
+ const correction=length/total;
+ for(const p of path){p.x=CX+(p.x-CX)*correction;p.y=CY+(p.y-CY)*correction;p.s*=correction;}
+ path.at(-1).s=length;
+}
+function resetFlex(){
+ for(const key of Object.keys(flex))flex[key]=0;
+ rebuildCord();
+}
+function updateFlex(dt){
+ let loadX=0,loadY=0;
+ for(const bead of beads){
+  const p=at(bead.s);loadX+=p.x-CX;loadY+=p.y-CY;
+ }
+ const load=N/DEFAULT_BEADS,gx=Math.sin(angle),gy=Math.cos(angle);
+ loadX/=N;loadY/=N;
+ const targets={
+   bend:clamp((gx*32+loadX*.13)*load,FLEX_LIMIT.bend),
+   sag:clamp((gy*17+(loadY-235)*.075)*load,FLEX_LIMIT.sag),
+   pinch:clamp((-gy*6+Math.abs(loadX)*.045)*load,FLEX_LIMIT.pinch)
+ };
+ let moved=false;
+ for(const key of ["bend","sag","pinch"]){
+  const v=key+"V",old=flex[key];
+  flex[v]+=(FLEX_SPRING*(targets[key]-old)-FLEX_DAMPING*flex[v])*dt;
+  flex[key]=clamp(old+flex[v]*dt,FLEX_LIMIT[key]);
+  if(Math.abs(flex[key]-old)>1e-5)moved=true;
+ }
+ if(moved)rebuildCord();
+}
+
 function at(s){
  s=Math.max(0,Math.min(length,s));let lo=0,hi=path.length-1;
  while(hi-lo>1){let m=(lo+hi)>>1;if(path[m].s<s)lo=m;else hi=m}
@@ -60,7 +108,7 @@ function at(s){
  return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,t:Math.atan2(b.y-a.y,b.x-a.x)};
 }
 function reset(){
- beads.length=0; const center=length/2;
+ resetFlex();beads.length=0; const center=length/2;
  for(let i=0;i<N;i++)beads.push({s:center+(i-(N-1)/2)*BEAD_SPACING,v:0,seed:i*517+11});
  cancelGesture();angularV=0;wheelAngularImpulse=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;
 }
@@ -319,6 +367,7 @@ function step(dt){
    angularV=0;wheelAngularImpulse=0;
   }
  }
+ updateFlex(dt);
  for(let i=0;i<N;i++){
   const b=beads[i],q=at(b.s);
   if(i===dragging){

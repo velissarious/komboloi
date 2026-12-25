@@ -262,3 +262,26 @@ for(let i=0;i<720;i++){
  assert.ok(evaluate("beads.every(b=>Number.isFinite(b.s) && Number.isFinite(b.v))"),"Fast release at maximum bead count remains numerically stable");
 }
 console.log("Full-rotation frame bounds and maximum-count stress passed.");
+
+// Cord deformation responds to the strand's weight and orientation while
+// preserving arc length and the material-coordinate mapping.
+evaluate("reset();soundOn=false;angle=Math.PI/2");
+const referenceTurn=evaluate("at(length/2).x");
+evaluate("for(let i=0;i<240;i++)step(1/120)");
+assert.ok(Math.abs(evaluate("at(length/2).x")-referenceTurn)>12,"The cord bends visibly when turned sideways");
+assert.equal(evaluate("path.at(-1).s"),evaluate("length"));
+assert.ok(evaluate("path.every((p,i)=>!i||p.s>path[i-1].s)"),"The cord path remains monotone");
+const displacement=evaluate("flex.bend");
+evaluate("angle=-Math.PI/2;angularV=0;for(let i=0;i<360;i++)step(1/120)");
+assert.ok(displacement*evaluate("flex.bend")<0,"Changing orientation reverses the flexible response");
+assert.ok(evaluate("Math.max(...path.map(p=>Math.hypot(p.x-CX,p.y-FLIP_Y)))+R*1.29+12<FLIP_DIAMETER/2"),"The flexible strand does not clip the frame");
+evaluate("reset()");
+assert.ok(evaluate("Math.abs(at(length/2).x-CX)<1e-6&&flex.bend===0&&flex.sag===0&&flex.pinch===0"),"Reset restores reference cord");
+console.log("Load-driven flexible cord, fixed length and reset checks passed.");
+let maximumEnvelope=0;
+for(const bend of [-55,0,55])for(const sag of [-32,0,32])for(const pinch of [-15,0,15]){
+ evaluate("flex.bend="+bend+";flex.sag="+sag+";flex.pinch="+pinch+";rebuildCord()");
+ maximumEnvelope=Math.max(maximumEnvelope,evaluate("Math.max(...path.map(p=>Math.hypot(p.x-CX,p.y-FLIP_Y)))+R*1.29+12"));
+}
+assert.ok(maximumEnvelope<evaluate("FLIP_DIAMETER/2"),"Extreme flexible shapes fit; largest radius "+maximumEnvelope);
+evaluate("reset()");

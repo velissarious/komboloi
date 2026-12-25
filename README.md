@@ -1,6 +1,6 @@
 # Komboloi — Human Error Prevention System (HEPS)
 
-**Status:** Private development prototype, v0.5-dev (25 December 2026)  
+**Status:** Private development prototype, v0.6-dev (25 December 2026)  
 **Origin:** Created collaboratively with ChatGPT.
 
 > While the machines compile, man contemplates.
@@ -45,7 +45,7 @@ Version 0.4 adds an accessible, brass-styled range control to add or remove bead
 
 Version 0.5-dev removes the old upright restoring spring and angular clamp. Gravity now follows the orientation of the freely rotating loop, and stronger gravity with lower damping makes beads slide faster under their own weight. The unmodified wheel rotates the strand with momentum; discrete mouse-wheel detents are blended over successive physics steps to avoid abrupt angle changes. Holding the middle button preserves the former bead-sliding wheel behavior. The existing interaction tests and new rotation, touch-event, momentum, gravity, frame-bound and stress tests pass in the mocked runtime. A real Chromium test could not run in the development environment; physical feel and layout on a phone still need to be verified before release.
 
-The simulation continues to use a constrained 2D loop, not a fully flexible cord or accurate 3D bead dynamics. The public release remains v0.4 until approval.
+Version 0.6-dev adds a damped, length-preserving cord-deformation model driven by gravity and the bead distribution. This is a flexible 2D loop approximation, not a full rope solver or accurate 3D dynamics. The public release remains v0.4 until approval.
 
 ## Possible next steps
 
