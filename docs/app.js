@@ -353,17 +353,38 @@ canvas.addEventListener("keydown",e=>{
   e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;wheelAngularImpulse=0;}
  }else if(e.key==="Home"){reset();e.preventDefault();}
 });
+// Compute a small gravity torque about the held loop's rotation point.
+// The knot is heavier than a single bead. Beads transfer their weight
+// as they move, so the equilibrium follows load rather than angle zero.
+const KNOT_MASS=1.7,BALANCE_STRENGTH=.46,MAX_BALANCE_ACCEL=2.2;
+function balanceAcceleration(){
+ let mx=0,my=KNOT_MASS*(CY-FLIP_Y),inertia=KNOT_MASS*(CY-FLIP_Y)**2;
+ for(const bead of beads){
+  const p=at(bead.s),x=p.x-CX,y=p.y-FLIP_Y;
+  mx+=x;my+=y;inertia+=x*x+y*y;
+ }
+ // Approximate the lightweight cord's own mass by sampling its arc length.
+ const cordMass=.8/12;
+ for(let i=0;i<12;i++){
+  const p=at(length*(i+.5)/12),x=p.x-CX,y=p.y-FLIP_Y;
+  mx+=cordMass*x;my+=cordMass*y;inertia+=cordMass*(x*x+y*y);
+ }
+ const worldLever=mx*Math.cos(angle)-my*Math.sin(angle);
+ return clamp(BALANCE_STRENGTH*GRAVITY*worldLever/Math.max(1,inertia),MAX_BALANCE_ACCEL);
+}
 function step(dt){
- // Free rotation with damped release momentum, no angle limit or upright spring.
- if(!rotating){
+ // Let the free loop settle with its shifting centre of mass. Deliberate
+ // scrolling takes priority, and holding the loop or beads steadies it.
+ if(!rotating&&dragging<0&&!middleHeld){
   // Exponentially spread each wheel detent over multiple simulation steps.
   // Closely spaced detents blend together rather than snapping to new angles.
   const delivered=wheelAngularImpulse*(-Math.expm1(-SCROLL_RESPONSE*dt));
   wheelAngularImpulse-=delivered;
-  angularV=clamp(angularV+delivered,MAX_FLIP_SPEED);
+  const torque=Math.abs(wheelAngularImpulse)>.035?0:balanceAcceleration();
+  angularV=clamp(angularV+delivered+torque*dt,MAX_FLIP_SPEED);
   angle+=angularV*dt;
   angularV*=Math.exp(-FLIP_DAMPING*dt);
-  if(Math.abs(angularV)<.001&&Math.abs(wheelAngularImpulse)<.001){
+  if(Math.abs(angularV)<.001&&Math.abs(wheelAngularImpulse)<.001&&Math.abs(torque)<.005){
    angularV=0;wheelAngularImpulse=0;
   }
  }

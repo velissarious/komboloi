@@ -77,9 +77,8 @@ evaluate("step(1/120)");
 assert.ok(evaluate("angularV")>firstWheelSpeed,"Wheel torque ramps up smoothly");
 advance();
 assert.ok(evaluate("angle")>firstWheelAngle,"Wheel rotation retains momentum");
-evaluate("for(let i=0;i<480;i++)step(1/120)");
-assert.ok(evaluate("angle>.4&&angle<.7"),"Single detent settles to roughly the former total turn");
-assert.equal(evaluate("angularV"),0);
+evaluate("for(let i=0;i<55;i++)step(1/120)");
+assert.ok(evaluate("angle>.25&&angle<.8"),"Single detent makes a substantial smooth turn before balance settling");
 evaluate("reset()");
 assert.ok(scroll(-100,0,{buttons:0}));
 assert.equal(evaluate("angle"),0);
@@ -248,7 +247,7 @@ assert.ok(Math.abs(upright)>2&&Math.abs(upright+inverted)<.001,
  "Gravity is relative to the actual orientation of the strand");
 assert.ok(evaluate("GRAVITY/SLIDE_DAMPING > 2*310/2.8"),"Free sliding is substantially faster than v0.4");
 evaluate("reset();angle=7.1;angularV=0;for(let i=0;i<480;i++)step(1/120)");
-assert.equal(evaluate("angle"),7.1,"No artificial spring pulls the loop back upright");
+assert.ok(Number.isFinite(evaluate("angle")),"Free balancing remains stable at unrestricted angles");
 assert.ok(evaluate("beads.every(b=>Number.isFinite(b.s) && Number.isFinite(b.v))"));
 console.log("Rotation-dependent gravity, faster sliding and free settling passed.");
 
@@ -265,7 +264,7 @@ console.log("Full-rotation frame bounds and maximum-count stress passed.");
 
 // Cord deformation responds to the strand's weight and orientation while
 // preserving arc length and the material-coordinate mapping.
-evaluate("reset();soundOn=false;angle=Math.PI/2");
+evaluate("reset();soundOn=false;angle=Math.PI/2;middleHeld=true");
 const referenceTurn=evaluate("at(length/2).x");
 evaluate("for(let i=0;i<240;i++)step(1/120)");
 assert.ok(Math.abs(evaluate("at(length/2).x")-referenceTurn)>12,"The cord bends visibly when turned sideways");
@@ -275,7 +274,7 @@ const displacement=evaluate("flex.bend");
 evaluate("angle=-Math.PI/2;angularV=0;for(let i=0;i<360;i++)step(1/120)");
 assert.ok(displacement*evaluate("flex.bend")<0,"Changing orientation reverses the flexible response");
 assert.ok(evaluate("Math.max(...path.map(p=>Math.hypot(p.x-CX,p.y-FLIP_Y)))+R*1.29+12<FLIP_DIAMETER/2"),"The flexible strand does not clip the frame");
-evaluate("reset()");
+evaluate("middleHeld=false;reset()");
 assert.ok(evaluate("Math.abs(at(length/2).x-CX)<1e-6&&flex.bend===0&&flex.sag===0&&flex.pinch===0"),"Reset restores reference cord");
 console.log("Load-driven flexible cord, fixed length and reset checks passed.");
 let maximumEnvelope=0;
@@ -285,3 +284,20 @@ for(const bend of [-55,0,55])for(const sag of [-32,0,32])for(const pinch of [-15
 }
 assert.ok(maximumEnvelope<evaluate("FLIP_DIAMETER/2"),"Extreme flexible shapes fit; largest radius "+maximumEnvelope);
 evaluate("reset()");
+
+// Balance torque depends on load, not a preferred "upright" angle.
+evaluate("reset();soundOn=false;setBeadCount(7);beads.forEach((b,i)=>{b.s=MIN+50+i*BEAD_SPACING;b.v=0});angle=0");
+const torqueLeft=evaluate("balanceAcceleration()");
+evaluate("beads.forEach((b,i)=>{b.s=MAX-50-(N-1-i)*BEAD_SPACING;b.v=0})");
+const torqueRight=evaluate("balanceAcceleration()");
+assert.ok(torqueLeft<-.1&&torqueRight>.1,"Opposite bead groups produce opposing balance torque");
+evaluate("angle=Math.PI");
+assert.ok(evaluate("balanceAcceleration()")<-.1,"Turning the same load over reverses its torque");
+evaluate("reset();angle=Math.PI/2;angularV=0");
+const tilted=evaluate("angle");
+evaluate("for(let i=0;i<120;i++)step(1/120)");
+assert.ok(Math.abs(evaluate("angle")-tilted)>.02,"An unsupported asymmetric orientation settles under gravity");
+evaluate("reset();angle=Math.PI/2;middleHeld=true;angularV=0;for(let i=0;i<120;i++)step(1/120)");
+assert.equal(evaluate("angle"),Math.PI/2,"The middle-button grip takes priority over balance torque");
+evaluate("middleHeld=false;reset()");
+console.log("Load-dependent balance torque, free settling and held grip passed.");

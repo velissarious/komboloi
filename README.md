@@ -45,7 +45,7 @@ Version 0.4 adds an accessible, brass-styled range control to add or remove bead
 
 Version 0.5-dev removes the old upright restoring spring and angular clamp. Gravity now follows the orientation of the freely rotating loop, and stronger gravity with lower damping makes beads slide faster under their own weight. The unmodified wheel rotates the strand with momentum; discrete mouse-wheel detents are blended over successive physics steps to avoid abrupt angle changes. Holding the middle button preserves the former bead-sliding wheel behavior. The existing interaction tests and new rotation, touch-event, momentum, gravity, frame-bound and stress tests pass in the mocked runtime. A real Chromium test could not run in the development environment; physical feel and layout on a phone still need to be verified before release.
 
-Version 0.6-dev adds a damped, length-preserving cord-deformation model driven by gravity and the bead distribution. This is a flexible 2D loop approximation, not a full rope solver or accurate 3D dynamics. The public release remains v0.4 until approval.
+Version 0.6-dev adds a damped, length-preserving cord-deformation model driven by gravity and the bead distribution. The freely rotating loop also settles gently according to the actual distribution of bead, knot and cord weight; it no longer assumes a fixed upright resting angle. Deliberate wheel input and a held grip have priority. This is a flexible 2D loop approximation, not a full rope solver or accurate 3D dynamics. The public release remains v0.4 until approval.
 
 ## Possible next steps
 
