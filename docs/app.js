@@ -2,6 +2,9 @@
 const canvas = document.querySelector("#beads");
 const ctx = canvas.getContext("2d", {alpha:false});
 const W=760,H=610, CX=380,CY=93,R=22, DIAM=43;
+// Rotate around the middle of the complete strand, not the knot at its end.
+const FLIP_Y=278, FLIP_DIAMETER=610;
+const GRAVITY=690, SLIDE_DAMPING=1.85, MAX_FLIP_SPEED=12, FLIP_DAMPING=3.6;
 const MIN_BEADS=7, DEFAULT_BEADS=19, MAX_BEADS=25, BEAD_SPACING=DIAM+.3;
 let N=DEFAULT_BEADS;
 const beads=[];
@@ -11,13 +14,13 @@ const palette={
  olive:{stops:["#fff0c4","#d7ac70","#ad783f","#76502e","#4f311d"],dark:"#593719",light:"#f7e3bb"},
  onyx:{stops:["#b5b4b8","#6b696d","#363339","#201f24","#111015"],dark:"#15141a",light:"#e4e6ed"}
 };
-let material="amber", soundOn=true, scale=1, offsetX=0, offsetY=0, angle=0, angularV=0, dragging=-1, grabOffset=0, target=0, lastSound=0, draggingHead=false, selected=Math.floor(N/2);
+let material="amber", soundOn=true, scale=1, offsetX=0, offsetY=0, angle=0, angularV=0, dragging=-1, grabOffset=0, target=0, lastSound=0, rotating=false, selected=Math.floor(N/2);
 let lastFrame=performance.now(), physicsRemainder=0, logicalWidth=W,logicalHeight=H;
 const sounds={amber:"click.wav",olive:"click-olive.wav",onyx:"click-onyx.wav"};
 const soundBuffers=new Map(), soundLoading=new Set();
 let audioContext=null;
 const MAX_BEAD_SPEED=1700, MAX_FLICK_SPEED=1700;
-let dragMotion=null;
+let dragMotion=null, flipMotion=null, activePointer=null;
 let wheelRemainder=0;
 const canvasTexture=document.createElement("canvas");
 canvasTexture.width=1100;canvasTexture.height=720;
@@ -58,7 +61,7 @@ function at(s){
 function reset(){
  beads.length=0; const center=length/2;
  for(let i=0;i<N;i++)beads.push({s:center+(i-(N-1)/2)*BEAD_SPACING,v:0,seed:i*517+11});
- dragging=-1;draggingHead=false;angularV=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;dragMotion=null;
+ cancelGesture();angularV=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;
 }
 reset();
 
@@ -90,7 +93,7 @@ function setBeadCount(value){
  if(!Number.isFinite(numeric))return N;
  const count=Math.max(MIN_BEADS,Math.min(MAX_BEADS,Math.round(numeric)));
  if(count===N)return N;
- dragging=-1;draggingHead=false;dragMotion=null;
+ cancelGesture();
  while(beads.length>count){
   const leftRoom=beads[0].s-MIN,rightRoom=MAX-beads.at(-1).s;
   if(leftRoom<rightRoom)beads.shift();else beads.pop();
@@ -118,13 +121,49 @@ function resize(){
  const box=canvas.getBoundingClientRect(), dpr=Math.min(window.devicePixelRatio||1,2.5);
  canvas.width=Math.max(1,Math.round(box.width*dpr));canvas.height=Math.max(1,Math.round(box.height*dpr));
  logicalWidth=box.width;logicalHeight=box.height;
- const effectiveWidth=box.width<560?610:W; scale=Math.min(box.width/effectiveWidth,box.height/(H+28));offsetX=(box.width-W*scale)/2;offsetY=(box.height-H*scale)/2;
+ const effectiveWidth=box.width<560?FLIP_DIAMETER:W;
+ scale=Math.max(.001,Math.min(box.width/effectiveWidth,box.height/FLIP_DIAMETER));
+ offsetX=box.width/2-CX*scale;offsetY=box.height/2-FLIP_Y*scale;
  ctx.setTransform(dpr,0,0,dpr,0,0);
 }
 new ResizeObserver(resize).observe(canvas);resize();
+function screenPoint(e){
+ const b=canvas.getBoundingClientRect();
+ return {x:(e.clientX-b.left-offsetX)/scale-CX,y:(e.clientY-b.top-offsetY)/scale-FLIP_Y};
+}
 function worldPoint(e){
- const b=canvas.getBoundingClientRect(),x=(e.clientX-b.left-offsetX)/scale-CX,y=(e.clientY-b.top-offsetY)/scale-CY,c=Math.cos(angle),s=Math.sin(angle);
- return {x:CX+x*c+y*s,y:CY-x*s+y*c};
+ const {x,y}=screenPoint(e),c=Math.cos(angle),s=Math.sin(angle);
+ return {x:CX+x*c+y*s,y:FLIP_Y-x*s+y*c};
+}
+function clamp(value,limit){return Math.max(-limit,Math.min(limit,value))}
+function beginFlipMotion(p,now){
+ angularV=0;
+ flipMotion={last:Math.atan2(p.y,p.x),time:now,velocity:0};
+}
+function trackFlipMotion(p,now){
+ if(!flipMotion)return;
+ // Near the pivot, the angle is undefined; wait until the pointer leaves it.
+ if(Math.hypot(p.x,p.y)<22){flipMotion.last=null;flipMotion.velocity=0;flipMotion.time=now;return;}
+ const next=Math.atan2(p.y,p.x);
+ if(flipMotion.last!==null){
+   // Unwrap across ±π: every complete turn is preserved in either direction.
+   const delta=Math.atan2(Math.sin(next-flipMotion.last),Math.cos(next-flipMotion.last));
+   angle+=delta;
+   const elapsed=Math.max(4,now-flipMotion.time);
+   flipMotion.velocity=flipMotion.velocity*.25+clamp(delta*1000/elapsed,MAX_FLIP_SPEED)*.75;
+ }
+ flipMotion.last=next;flipMotion.time=now;
+}
+function finishFlipMotion(now,cancelled=false){
+ if(!flipMotion)return;
+ const age=now-flipMotion.time;
+ angularV=cancelled||age>120?0:clamp(flipMotion.velocity*Math.max(0,1-age/140),MAX_FLIP_SPEED);
+ flipMotion=null;
+}
+function cancelGesture(){
+ const pointer=activePointer;
+ activePointer=null;dragging=-1;rotating=false;dragMotion=null;flipMotion=null;
+ if(pointer!==null&&canvas.hasPointerCapture?.(pointer))canvas.releasePointerCapture(pointer);
 }
 function wakeAudio(){
  if(!soundOn)return;
@@ -179,28 +218,39 @@ function finishDragMotion(now,cancelled=false){
 }
 
 function pointerDown(e){
- if(!e.isPrimary||e.button>0)return;
+ if(!e.isPrimary||e.button>0||activePointer!==null)return;
  wakeAudio();
  const p=worldPoint(e);let distance=Infinity,idx=-1;
  for(let i=0;i<N;i++){const q=at(beads[i].s),d=Math.hypot(p.x-q.x,p.y-q.y);if(d<distance){distance=d;idx=i}}
- if(Math.hypot(p.x-CX,p.y-CY)<55){draggingHead=true;}
- else if(distance<56){dragging=idx;selected=idx;grabOffset=beads[idx].s-nearest(p).s;target=beads[idx].s;beginDragMotion(target,performance.now());}
- else return;
+ const cord=nearest(p);
+ const knot=Math.hypot(p.x-CX,p.y-CY)<55||(Math.abs(p.x-CX)<30&&p.y>=CY-95&&p.y<CY);
+ // The shield/tassel and exposed cord rotate the whole strand; beads still slide.
+ if(knot||(distance>=56&&cord.dist<24)){
+   rotating=true;beginFlipMotion(screenPoint(e),performance.now());
+ }else if(distance<56){
+   angularV=0;dragging=idx;selected=idx;grabOffset=beads[idx].s-cord.s;target=beads[idx].s;beginDragMotion(target,performance.now());
+ }else return;
+ activePointer=e.pointerId;
  canvas.setPointerCapture(e.pointerId);e.preventDefault();
 }
 function pointerMove(e){
- if(dragging<0&&!draggingHead)return;
+ if(e.pointerId!==activePointer)return;
+ if(rotating){trackFlipMotion(screenPoint(e),performance.now());return;}
+ if(dragging<0)return;
  const p=worldPoint(e);
- if(draggingHead){const b=canvas.getBoundingClientRect();const dx=(e.clientX-b.left-offsetX)/scale-CX;angularV+=Math.max(-2,Math.min(2,dx*.015-angle*2));return;}
  target=Math.max(MIN,Math.min(MAX,nearest(p).s+grabOffset));
  trackDragMotion(target,performance.now());
- const q=at(beads[dragging].s);
- angularV+=Math.max(-.07,Math.min(.07,(p.x-q.x)*.002));
 }
-function release(e){if(dragging!==-1||draggingHead){finishDragMotion(performance.now(),e.type==="pointercancel");dragging=-1;draggingHead=false;angularV*=1.1}if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);}
+function release(e){
+ if(e.pointerId!==activePointer)return;
+ const cancelled=e.type==="pointercancel";
+ if(rotating)finishFlipMotion(performance.now(),cancelled);
+ else finishDragMotion(performance.now(),cancelled);
+ cancelGesture();
+}
 canvas.addEventListener("pointerdown",pointerDown);canvas.addEventListener("pointermove",pointerMove);
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
-canvas.addEventListener("lostpointercapture",()=>{dragging=-1;draggingHead=false;dragMotion=null;});
+canvas.addEventListener("lostpointercapture",e=>{if(e.pointerId===activePointer){angularV=0;cancelGesture();}});
 
 // The wheel drives the strand in either direction, without page scrolling.
 // Normalize discrete mouse wheels (pixels/lines/pages) and smooth trackpads.
@@ -208,12 +258,11 @@ canvas.addEventListener("lostpointercapture",()=>{dragging=-1;draggingHead=false
 function spinWheel(e){
  if(e.ctrlKey||e.metaKey||!e.deltaY||!Number.isFinite(e.deltaY))return;
  e.preventDefault();
- if(dragging!==-1||draggingHead)return;
+ if(dragging!==-1||rotating)return;
  const pixels=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?100:1);
  const delta=Math.max(-260,Math.min(260,pixels));
  const impulse=delta*3.1;
  for(const bead of beads)bead.v=Math.max(-1100,Math.min(1100,bead.v+impulse));
- angularV=Math.max(-1.5,Math.min(1.5,angularV-delta*.0025));
  wakeAudio();
  // A short tactile click per detent; fine trackpad events accumulate.
  if(Math.sign(wheelRemainder)!==Math.sign(delta))wheelRemainder=0;
@@ -229,18 +278,25 @@ canvas.addEventListener("keydown",e=>{
  if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)){
   e.preventDefault();wakeAudio();
   const direction=e.key==="ArrowLeft"||e.key==="ArrowUp"?-1:1;
-  beads[selected].v+=direction*400; angularV+=direction*.15;
+  beads[selected].v+=direction*400;
   if(e.key===" ") selected=(selected+1)%N;
+ }else if(e.key.toLowerCase()==="q"||e.key.toLowerCase()==="e"){
+  e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;}
  }else if(e.key==="Home"){reset();e.preventDefault();}
 });
 function step(dt){
- angularV+=(-angle*13-angularV*4)*dt;angle+=angularV*dt;angle=Math.max(-.45,Math.min(.45,angle));
+ // Free rotation with damped release momentum, no angle limit or upright spring.
+ if(!rotating){
+  angle+=angularV*dt;
+  angularV*=Math.exp(-FLIP_DAMPING*dt);
+  if(Math.abs(angularV)<.012)angularV=0;
+ }
  for(let i=0;i<N;i++){
   const b=beads[i],q=at(b.s);
   if(i===dragging){
     const force=(target-b.s)*170; b.v+=(force-b.v*17)*dt;
   }else{
-    b.v+=(Math.sin(q.t+angle)*310-b.v*2.8)*dt;
+    b.v+=(Math.sin(q.t+angle)*GRAVITY-b.v*SLIDE_DAMPING)*dt;
   }
   b.v=Math.max(-MAX_BEAD_SPEED,Math.min(MAX_BEAD_SPEED,b.v));b.s+=b.v*dt;
  }
@@ -326,7 +382,7 @@ function draw(){
  ctx.setTransform(canvas.width/logicalWidth,0,0,canvas.height/logicalHeight,0,0);
  ctx.drawImage(canvasTexture,0,0,logicalWidth,logicalHeight);
  ctx.save();ctx.translate(offsetX,offsetY);ctx.scale(scale,scale);
- ctx.translate(CX,CY);ctx.rotate(angle);ctx.translate(-CX,-CY);
+ ctx.translate(CX,FLIP_Y);ctx.rotate(angle);ctx.translate(-CX,-FLIP_Y);
  drawCord();beads.forEach(drawBead);drawHead();ctx.restore();
 }
 function loop(now){

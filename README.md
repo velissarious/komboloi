@@ -1,6 +1,6 @@
 # Komboloi — Human Error Prevention System (HEPS)
 
-**Status:** Working browser prototype, v0.4 (24 December 2026)  
+**Status:** Private development prototype, v0.5-dev (25 December 2026)  
 **Origin:** Created collaboratively with ChatGPT.
 
 > While the machines compile, man contemplates.
@@ -13,7 +13,7 @@ A playful statement about the changing role of human beings in AI-assisted softw
 
 - Web-based, skeuomorphic and inspired by a traditional physical komboloi.
 - Simulated polished amber, olive wood and onyx beads, a braided cord and a warm wooden surface.
-- Slide or flick beads by mouse or touch; momentum, friction, gravity and collision response. The mouse wheel and trackpad move the whole group of beads along the cord in either direction, without page scrolling while the pointer is over the wooden desk. Keyboard controls are optional for accessibility.
+- Slide or flick beads by mouse or touch; momentum, friction, gravity and collision response. Grab the knot, tassel or exposed cord and move around the centre of the loop to rotate the strand freely in either direction. The mouse wheel and trackpad move the whole group of beads along the cord in either direction, without page scrolling while the pointer is over the wooden desk. Keyboard controls are optional for accessibility.
 - A skeuomorphic bead-count slider permits 7–25 beads, default 19; changing count retains the remaining beads and their motion, and Reset preserves the selected count.
 - Material-specific collision samples for amber, olive wood and onyx; impact-dependent loudness, optional sound toggle, and reset.
 - Minimalism: no accounts in the application, telemetry, gamification, achievements, productivity metrics, package manager or external runtime dependencies.
@@ -30,7 +30,7 @@ python3 -m http.server 8000 --directory docs
 
 Open <http://localhost:8000>. Any ordinary static web server can serve the files. There is no build step.
 
-Use the Beads slider to change the number of beads in real time. Scroll up or down over the desk to move the beads. If your browser requires an initial gesture to enable sound, click anywhere on the desk first. Browser zoom gestures (Ctrl/Command + wheel) are not intercepted.
+Use the Beads slider to change the number of beads in real time. Scroll up or down over the desk to move the beads. Drag the knot around the centre of the loop to flip it through a full 360°, with momentum after a quick release. Use Q/E when the canvas has keyboard focus to rotate in either direction; Home or Reset returns the loop upright. If your browser requires an initial gesture to enable sound, click anywhere on the desk first. Browser zoom gestures (Ctrl/Command + wheel) are not intercepted.
 
 
 ## Verification and limitations
@@ -43,7 +43,9 @@ Version 0.3 makes quick flicks more responsive through a stronger drag spring an
 
 Version 0.4 adds an accessible, brass-styled range control to add or remove beads while retaining remaining bead objects and velocities. Beads are spaced and repositioned within the existing cord length when necessary. The chosen 7–25 range reserves free cord for sliding; 19 is the default. Local browser checks showed both endpoints and Reset at the maximum. Automated checks passed for count, readout, count bounds, retention of existing beads and momentum, spacing, repeated changes while moving, and count persistence on Reset.
 
-The simulation uses a constrained 2D loop with a swinging knot rather than a fully flexible cord or accurate 3D bead dynamics. Physical realism and touch feel remain to be tested on a phone.
+Version 0.5-dev removes the old upright restoring spring and angular clamp. Gravity now follows the orientation of the freely rotating loop, and stronger gravity with lower damping makes beads slide faster under their own weight. The existing interaction tests and new rotation, touch-event, momentum, gravity, frame-bound and stress tests pass in the mocked runtime. A real Chromium test could not run in the development environment; physical feel and layout on a phone still need to be verified before release.
+
+The simulation continues to use a constrained 2D loop, not a fully flexible cord or accurate 3D bead dynamics. The public release remains v0.4 until approval.
 
 ## Possible next steps
 

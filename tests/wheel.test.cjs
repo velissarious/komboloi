@@ -13,7 +13,9 @@ const mockContext={
  createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)}},
  putImageData(){},createRadialGradient(){return mockGradient},fillRect(){},setTransform(){}
 };
+const captured=new Set();
 const canvas={
+ setPointerCapture(id){captured.add(id)},hasPointerCapture(id){return captured.has(id)},releasePointerCapture(id){captured.delete(id)},
  getContext(){return mockContext},getBoundingClientRect(){return {width:760,height:610,left:0,top:0}},
  addEventListener(name,fn,opts){eventHandlers[name]={fn,opts}}
 };
@@ -125,3 +127,67 @@ for(const n of [24,8,21,11,25,7,19]){
 evaluate("reset();for(let i=0;i<240;i++)step(1/120)");
 assert.equal(evaluate("beads.every(b=>Number.isFinite(b.s) && Number.isFinite(b.v))"),true);
 console.log("Bead-count slider, physical spacing, and reset checks passed.");
+
+// Exercise the actual pointer handlers, including the ±π wrap and pointer capture.
+const point=(x,y)=>evaluate('({x:offsetX+scale*('+x+'),y:offsetY+scale*('+y+')})');
+function pointer(name,x,y,type="mouse",id=1){
+ const p=point(x,y);
+ testNow+=16;
+ eventHandlers[name].fn({isPrimary:true,button:0,pointerId:id,pointerType:type,clientX:p.x,clientY:p.y,type:name,preventDefault(){}});
+}
+function rotateGesture(turns,type){
+ evaluate("reset();soundOn=false");
+ const cx=evaluate("CX"),cy=evaluate("FLIP_Y"),r=cy-evaluate("CY");
+ pointer("pointerdown",cx,cy-r,type);
+ assert.ok(evaluate("rotating"),"Grabbing the knot starts the flip");
+ assert.ok(captured.has(1));
+ for(let k=1;k<=64;k++){
+  const t=-Math.PI/2+k/64*turns*Math.PI*2;
+  pointer("pointermove",cx+r*Math.cos(t),cy+r*Math.sin(t),type);
+ }
+ assert.ok(Math.abs(evaluate("angle")-turns*2*Math.PI)<1e-6,"Rotation crosses the seam without clamping");
+ pointer("pointerup",cx,cy-r,type);
+ assert.ok(!captured.has(1));
+ assert.equal(evaluate("rotating"),false);
+ assert.ok(Math.sign(evaluate("angularV"))===Math.sign(turns),"Quick flip retains momentum in its own direction");
+ const before=evaluate("angle");
+ advance();
+ assert.ok(Math.sign(evaluate("angle")-before)===Math.sign(turns));
+}
+rotateGesture(2,"mouse");
+rotateGesture(-1,"touch");
+evaluate("reset();soundOn=false");
+pointer("pointerdown",380,93,"touch");
+pointer("pointermove",565,278,"touch");
+pointer("pointercancel",565,278,"touch");
+assert.equal(evaluate("angularV"),0,"Cancelled flip stops without a stale launch");
+evaluate("reset();angle=Math.PI;angularV=0");
+const flipped=evaluate("({x:CX-(at(beads[9].s).x-CX),y:FLIP_Y-(at(beads[9].s).y-FLIP_Y)})");
+pointer("pointerdown",flipped.x,flipped.y,"touch");
+assert.equal(evaluate("dragging"),9,"A bead can still be grabbed after a half-turn");
+pointer("pointerup",flipped.x,flipped.y,"touch");
+console.log("Full rotation, touch gesture, momentum, cancellation and rotated bead hit-testing passed.");
+
+// A half-turn reverses the gravity component along the same part of the cord.
+function gravityVelocity(orientation){
+ return evaluate('reset();setBeadCount(7);beads.forEach((b,i)=>{b.s=MIN+12+i*(MAX-MIN-24)/6;b.v=0});angle='+orientation+';angularV=0;step(1/120);beads[1].v');
+}
+const upright=gravityVelocity(0),inverted=gravityVelocity(Math.PI);
+assert.ok(Math.abs(upright)>2&&Math.abs(upright+inverted)<.001,
+ "Gravity is relative to the actual orientation of the strand");
+assert.ok(evaluate("GRAVITY/SLIDE_DAMPING > 2*310/2.8"),"Free sliding is substantially faster than v0.4");
+evaluate("reset();angle=7.1;angularV=0;for(let i=0;i<480;i++)step(1/120)");
+assert.equal(evaluate("angle"),7.1,"No artificial spring pulls the loop back upright");
+assert.ok(evaluate("beads.every(b=>Number.isFinite(b.s) && Number.isFinite(b.v))"));
+console.log("Rotation-dependent gravity, faster sliding and free settling passed.");
+
+// The complete strand must fit through every orientation even on narrow screens.
+const maxCordRadius=evaluate("Math.max(...path.map(p=>Math.hypot(p.x-CX,p.y-FLIP_Y)))+R*1.29+12");
+assert.ok(maxCordRadius<evaluate("FLIP_DIAMETER/2"),"Beads and shadows fit in the rotating envelope");
+assert.ok(evaluate("FLIP_Y-(CY-91)+12 < FLIP_DIAMETER/2"),"The tassel fits through a complete turn");
+evaluate("reset();setBeadCount(25);soundOn=false;angularV=12");
+for(let i=0;i<720;i++){
+ evaluate("step(1/120)");
+ assert.ok(evaluate("beads.every(b=>Number.isFinite(b.s) && Number.isFinite(b.v))"),"Fast release at maximum bead count remains numerically stable");
+}
+console.log("Full-rotation frame bounds and maximum-count stress passed.");
