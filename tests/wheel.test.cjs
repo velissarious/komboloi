@@ -301,3 +301,66 @@ evaluate("reset();angle=Math.PI/2;middleHeld=true;angularV=0;for(let i=0;i<120;i
 assert.equal(evaluate("angle"),Math.PI/2,"The middle-button grip takes priority over balance torque");
 evaluate("middleHeld=false;reset()");
 console.log("Load-dependent balance torque, free settling and held grip passed.");
+
+// The finger is an actual material-coordinate barrier, not decorative UI.
+evaluate("setBeadCount(19);reset();soundOn=false;middleHeld=true");
+const sGrip=evaluate("(beads[8].s+beads[9].s)/2");
+const gripPos=evaluate("at("+sGrip+")");
+const gripPixel=point(gripPos.x,gripPos.y);
+let rightPrevented=false;
+eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:gripPixel.x,clientY:gripPixel.y,preventDefault(){rightPrevented=true}});
+assert.ok(rightPrevented);
+assert.equal(evaluate("finger.split"),9,"A right click separates the two intended groups");
+function assertFingerBarrier(){
+ assert.ok(evaluate("!finger||beads.every((b,i)=>i<finger.split?b.s<=finger.s-FINGER_CLEARANCE+1e-6:b.s>=finger.s+FINGER_CLEARANCE-1e-6)"),"No bead crosses the held finger");
+ assert.ok(evaluate("!finger||beads.every((b,i)=>!i||b.s-beads[i-1].s>=DIAM-1e-6)"),"The held bead groups do not overlap");
+ assert.ok(evaluate("beads.every(b=>b.s>=MIN-1e-6&&b.s<=MAX+1e-6)"));
+}
+assertFingerBarrier();
+for(let i=0;i<240;i++){
+ if(i%12===0)scroll(220,0,{buttons:4});
+ evaluate("step(1/120)");
+ assertFingerBarrier();
+}
+evaluate("angle=Math.PI;middleHeld=false;angularV=8");
+for(let i=0;i<240;i++){
+ evaluate("step(1/120)");
+ assertFingerBarrier();
+}
+assert.equal(evaluate("finger.split"),9,"A flip never moves beads between the held groups");
+eventHandlers.pointerdown.fn({isPrimary:true,button:2,pointerType:"mouse",pointerId:6,clientX:gripPixel.x,clientY:gripPixel.y,preventDefault(){}});
+assert.equal(evaluate("finger"),null,"The next right click releases the finger");
+let menuPrevented=false;
+eventHandlers.contextmenu.fn({preventDefault(){menuPrevented=true}});
+assert.ok(menuPrevented,"The context menu does not interrupt the grip");
+
+// The second touch can hold the virtual finger while the first rotates.
+// Both pointer captures must survive independently until released.
+evaluate("reset();soundOn=false;middleHeld=false");
+pointer("pointerdown",380,93,"touch",1);
+assert.ok(evaluate("rotating"));
+const touchGrip=evaluate("at((beads[7].s+beads[8].s)/2)");
+const touchPixel=point(touchGrip.x,touchGrip.y);
+eventHandlers.pointerdown.fn({isPrimary:false,button:0,pointerType:"touch",pointerId:2,clientX:touchPixel.x,clientY:touchPixel.y,preventDefault(){}});
+assert.equal(evaluate("finger.pointerId"),2);
+assert.ok(captured.has(1)&&captured.has(2));
+const touchSplit=evaluate("finger.split");
+pointer("pointermove",565,278,"touch",1);
+assert.ok(Math.abs(evaluate("angle"))>1);
+assert.equal(evaluate("finger.split"),touchSplit);
+assertFingerBarrier();
+eventHandlers.pointerup.fn({pointerId:2,type:"pointerup"});
+assert.equal(evaluate("finger"),null);
+assert.ok(captured.has(1)&&!captured.has(2)&&evaluate("rotating"));
+pointer("pointerup",565,278,"touch",1);
+assert.ok(!captured.has(1));
+evaluate("reset();setBeadCount(25);placeFinger((beads[11].s+beads[12].s)/2);");
+for(let i=0;i<20;i++){
+ evaluate("moveFinger("+(i%2===0?"MIN":"MAX")+")");
+ assertFingerBarrier();
+}
+evaluate("setBeadCount(19)");
+assert.equal(evaluate("finger"),null,"Changing count releases the virtual grip");
+evaluate("placeFinger(length/2);reset()");
+assert.equal(evaluate("finger"),null,"Reset releases the virtual grip");
+console.log("Virtual finger: right-click, separate bead groups, rotation, two-touch hold, maximum count and reset passed.");

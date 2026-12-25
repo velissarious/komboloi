@@ -107,8 +107,56 @@ function at(s){
  const a=path[lo],b=path[hi],t=(s-a.s)/(b.s-a.s||1);
  return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,t:Math.atan2(b.y-a.y,b.x-a.x)};
 }
+// A virtual fingertip pinches one material coordinate of the cord.
+// The number of beads on either side is retained until the grip is released.
+const FINGER_CLEARANCE=DIAM/2+7;
+let finger=null;
+function fingerLimits(split){
+ const low=split?MIN+(split-1)*DIAM+FINGER_CLEARANCE:MIN;
+ const high=split<N?MAX-(N-split-1)*DIAM-FINGER_CLEARANCE:MAX;
+ return {low,high};
+}
+function clampFingerS(value,split){
+ const {low,high}=fingerLimits(split);
+ return Math.max(low,Math.min(high,value));
+}
+function fitFingerGroup(start,end,min,max){
+ if(start>end)return;
+ for(let i=start;i<=end;i++){
+  const lower=min+(i-start)*DIAM,upper=max-(end-i)*DIAM;
+  beads[i].s=Math.max(lower,Math.min(upper,beads[i].s));
+  if(i>start)beads[i].s=Math.max(beads[i].s,beads[i-1].s+DIAM);
+ }
+}
+function fitFingerGroups(){
+ if(!finger)return;
+ fitFingerGroup(0,finger.split-1,MIN,finger.s-FINGER_CLEARANCE);
+ fitFingerGroup(finger.split,N-1,finger.s+FINGER_CLEARANCE,MAX);
+}
+function clearFinger(){
+ if(!finger)return;
+ const pointer=finger.pointerId;
+ finger=null;
+ if(pointer!==null&&canvas.hasPointerCapture?.(pointer))canvas.releasePointerCapture(pointer);
+}
+function placeFinger(s,pointerId=null){
+ clearFinger();
+ let split=0;while(split<N&&beads[split].s<s)split++;
+ // Snap into the small gap when the user points between tightly packed beads.
+ if(split>0&&split<N){
+  const gap=(beads[split-1].s+beads[split].s)/2;
+  if(Math.abs(gap-s)<DIAM)s=gap;
+ }
+ finger={s:clampFingerS(s,split),split,pointerId};
+ fitFingerGroups();
+}
+function moveFinger(s){
+ if(!finger)return;
+ finger.s=clampFingerS(s,finger.split);
+ fitFingerGroups();
+}
 function reset(){
- resetFlex();beads.length=0; const center=length/2;
+ clearFinger();resetFlex();beads.length=0; const center=length/2;
  for(let i=0;i<N;i++)beads.push({s:center+(i-(N-1)/2)*BEAD_SPACING,v:0,seed:i*517+11});
  cancelGesture();angularV=0;wheelAngularImpulse=0;angle=0;selected=Math.floor(N/2);wheelRemainder=0;
 }
@@ -142,7 +190,7 @@ function setBeadCount(value){
  if(!Number.isFinite(numeric))return N;
  const count=Math.max(MIN_BEADS,Math.min(MAX_BEADS,Math.round(numeric)));
  if(count===N)return N;
- cancelGesture();
+ clearFinger();cancelGesture();
  while(beads.length>count){
   const leftRoom=beads[0].s-MIN,rightRoom=MAX-beads.at(-1).s;
   if(leftRoom<rightRoom)beads.shift();else beads.pop();
@@ -267,6 +315,24 @@ function finishDragMotion(now,cancelled=false){
 }
 
 function pointerDown(e){
+ // A second touch can hold the cord while the first touch turns or slides.
+ if(e.pointerType==="touch"&&!e.isPrimary){
+  if(activePointer!==null&&finger===null){
+   const cord=nearest(worldPoint(e));
+   if(cord.dist<50){placeFinger(cord.s,e.pointerId);canvas.setPointerCapture(e.pointerId);e.preventDefault();}
+  }
+  return;
+ }
+ // Right-click toggles the virtual grip without tying up the left button.
+ if(e.button===2&&e.pointerType!=="touch"){
+  e.preventDefault();
+  if(finger)clearFinger();
+  else{
+   const cord=nearest(worldPoint(e));
+   if(cord.dist<50){wakeAudio();placeFinger(cord.s);}
+  }
+  return;
+ }
  if(!e.isPrimary||e.button>0||activePointer!==null)return;
  wakeAudio();
  const p=worldPoint(e);let distance=Infinity,idx=-1;
@@ -283,6 +349,11 @@ function pointerDown(e){
  canvas.setPointerCapture(e.pointerId);e.preventDefault();
 }
 function pointerMove(e){
+ if(finger&&e.pointerId===finger.pointerId){
+  const cord=nearest(worldPoint(e));
+  if(cord.dist<75)moveFinger(cord.s);
+  return;
+ }
  if(e.pointerId!==activePointer)return;
  if(rotating){trackFlipMotion(screenPoint(e),performance.now());return;}
  if(dragging<0)return;
@@ -291,6 +362,7 @@ function pointerMove(e){
  trackDragMotion(target,performance.now());
 }
 function release(e){
+ if(finger&&e.pointerId===finger.pointerId){clearFinger();return;}
  if(e.pointerId!==activePointer)return;
  const cancelled=e.type==="pointercancel";
  if(rotating)finishFlipMotion(performance.now(),cancelled);
@@ -299,7 +371,11 @@ function release(e){
 }
 canvas.addEventListener("pointerdown",pointerDown);canvas.addEventListener("pointermove",pointerMove);
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
-canvas.addEventListener("lostpointercapture",e=>{if(e.pointerId===activePointer){angularV=0;cancelGesture();}});
+canvas.addEventListener("lostpointercapture",e=>{
+ if(finger&&e.pointerId===finger.pointerId){clearFinger();return;}
+ if(e.pointerId===activePointer){angularV=0;cancelGesture();}
+});
+canvas.addEventListener("contextmenu",e=>e.preventDefault());
 
 // Scroll by itself turns the complete loop. Holding the middle mouse button
 // temporarily switches to the original bead-sliding gesture.
@@ -351,7 +427,10 @@ canvas.addEventListener("keydown",e=>{
   if(e.key===" ") selected=(selected+1)%N;
  }else if(e.key.toLowerCase()==="q"||e.key.toLowerCase()==="e"){
   e.preventDefault();if(activePointer===null){angle+=(e.key.toLowerCase()==="q"?-1:1)*Math.PI/12;angularV=0;wheelAngularImpulse=0;}
- }else if(e.key==="Home"){reset();e.preventDefault();}
+ }else if(e.key.toLowerCase()==="f"){
+  e.preventDefault();if(finger)clearFinger();else placeFinger(beads[selected].s+DIAM/2);
+ }else if(e.key==="Escape"){clearFinger();e.preventDefault();}
+ else if(e.key==="Home"){reset();e.preventDefault();}
 });
 // Compute a small gravity torque about the held loop's rotation point.
 // The knot is heavier than a single bead. Beads transfer their weight
@@ -402,7 +481,19 @@ function step(dt){
  for(let pass=0;pass<6;pass++){
   if(beads[0].s<MIN){hit=Math.max(hit,Math.abs(beads[0].v));beads[0].s=MIN;beads[0].v=Math.abs(beads[0].v)*.1;}
   if(beads[N-1].s>MAX){hit=Math.max(hit,Math.abs(beads[N-1].v));beads[N-1].s=MAX;beads[N-1].v=-Math.abs(beads[N-1].v)*.1;}
+  if(finger){
+   const left=beads[finger.split-1],right=beads[finger.split];
+   if(left&&left.s>finger.s-FINGER_CLEARANCE){
+    if(left.v>0){hit=Math.max(hit,left.v);left.v=-left.v*.1;}
+    left.s=finger.s-FINGER_CLEARANCE;
+   }
+   if(right&&right.s<finger.s+FINGER_CLEARANCE){
+    if(right.v<0){hit=Math.max(hit,-right.v);right.v=-right.v*.1;}
+    right.s=finger.s+FINGER_CLEARANCE;
+   }
+  }
   for(let i=0;i<N-1;i++){
+   if(finger&&i===finger.split-1)continue;
    let a=beads[i],b=beads[i+1],gap=b.s-a.s;
    if(gap<DIAM){
     const overlap=DIAM-gap;
@@ -413,6 +504,7 @@ function step(dt){
    }
   }
  }
+ if(finger)fitFingerGroups();
  if(hit>105)click(Math.min(1,hit/800));
 }
 function drawCord(){
@@ -476,12 +568,26 @@ function drawHead(){
  for(let i=0;i<15;i++){let x=(i-7)*.9;ctx.strokeStyle=i%3===0?"#8b7044":i%3===1?"#caa96b":"#ddbf80";ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(x*.6,-58);ctx.quadraticCurveTo(x*1.1,-74,x*1.7,-88+Math.sin(i)*3);ctx.stroke();}
  ctx.restore();
 }
+function drawFinger(){
+ if(!finger)return;
+ const p=at(finger.s);
+ ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.t+Math.PI/2);
+ ctx.shadowColor="#210e06aa";ctx.shadowBlur=6;ctx.shadowOffsetX=3;ctx.shadowOffsetY=3;
+ const skin=ctx.createRadialGradient(-10,-8,2,0,1,37);
+ skin.addColorStop(0,"#ffe2c2");skin.addColorStop(.52,"#dba37a");skin.addColorStop(1,"#976248");
+ ctx.beginPath();ctx.ellipse(0,0,29,13,0,0,Math.PI*2);ctx.fillStyle=skin;ctx.fill();
+ ctx.shadowColor="transparent";ctx.strokeStyle="#66352199";ctx.lineWidth=1.2;ctx.stroke();
+ // Nail and contact crease distinguish the fingertip from another bead.
+ ctx.beginPath();ctx.ellipse(-17,0,8,7.5,0,0,Math.PI*2);ctx.fillStyle="#efd0b2";ctx.fill();
+ ctx.beginPath();ctx.moveTo(7,-9);ctx.quadraticCurveTo(11,0,7,9);ctx.strokeStyle="#8d513c77";ctx.stroke();
+ ctx.restore();
+}
 function draw(){
  ctx.setTransform(canvas.width/logicalWidth,0,0,canvas.height/logicalHeight,0,0);
  ctx.drawImage(canvasTexture,0,0,logicalWidth,logicalHeight);
  ctx.save();ctx.translate(offsetX,offsetY);ctx.scale(scale,scale);
  ctx.translate(CX,FLIP_Y);ctx.rotate(angle);ctx.translate(-CX,-FLIP_Y);
- drawCord();beads.forEach(drawBead);drawHead();ctx.restore();
+ drawCord();beads.forEach(drawBead);drawHead();drawFinger();ctx.restore();
 }
 function loop(now){
  physicsRemainder+=Math.min(.04,(now-lastFrame)/1000);lastFrame=now;
